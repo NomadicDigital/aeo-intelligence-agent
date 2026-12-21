@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agents.technical_audit import (
+    AI_CRAWLERS,
     check_for_schema,
     check_llm_files,
     check_robots_txt,
@@ -21,6 +22,23 @@ Allow: /
 
 ROBOTS_TXT_WILDCARD_ONLY = """User-agent: *
 Disallow: /private
+"""
+
+# The structure of quickbooks.intuit.com/robots.txt: "*" and the AI crawlers share
+# one set of partial rules, with comments and a blank line in between.
+ROBOTS_TXT_GROUPED = """User-Agent: *
+# AI assistants, listed so they share the default rules below
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ClaudeBot
+User-agent: PerplexityBot
+User-agent: Google-Extended
+
+Disallow: /uk/cart/
+Disallow: /uk/signup/
+Allow: /llms.txt
+
+Sitemap: https://example.com/sitemap.xml
 """
 
 
@@ -43,6 +61,51 @@ def test_check_robots_txt_classifies_explicit_and_wildcard_rules(mock_get):
     assert "ClaudeBot" in robots_txt["allowed_ai_crawlers"]
     # Crawlers not explicitly named fall back to the wildcard rule
     assert "PerplexityBot" in robots_txt["allowed_ai_crawlers"]
+
+
+def _check_robots(robots_txt):
+    with patch("agents.technical_audit.requests.get", return_value=_mock_response(200, robots_txt)):
+        return check_robots_txt("https://example.com")["robots_txt"]
+
+
+def test_check_robots_txt_allows_crawlers_that_share_partial_rules():
+    robots_txt = _check_robots(ROBOTS_TXT_GROUPED)
+
+    assert set(robots_txt["allowed_ai_crawlers"]) == set(AI_CRAWLERS)
+    assert robots_txt["blocked_ai_crawlers"] == []
+    assert robots_txt["unmentioned_ai_crawlers"] == []
+
+
+def test_check_robots_txt_applies_a_shared_block_to_every_crawler_in_the_group():
+    robots_txt = _check_robots("""User-agent: GPTBot
+User-agent: ClaudeBot
+Disallow: /  # no AI crawlers
+
+User-agent: *
+Disallow: /private
+""")
+
+    assert robots_txt["blocked_ai_crawlers"] == ["GPTBot", "ClaudeBot"]
+    assert set(robots_txt["allowed_ai_crawlers"]) == {"Google-Extended", "PerplexityBot", "OAI-SearchBot"}
+
+
+def test_check_robots_txt_ignores_the_case_of_names_and_directives():
+    robots_txt = _check_robots("USER-AGENT: gptbot\nDISALLOW: /\n")
+
+    assert robots_txt["blocked_ai_crawlers"] == ["GPTBot"]
+
+
+def test_check_robots_txt_prefers_a_crawlers_own_group_to_the_wildcard():
+    robots_txt = _check_robots("User-agent: *\nDisallow: /\n\nUser-agent: GPTBot\nDisallow: /private\n")
+
+    assert robots_txt["allowed_ai_crawlers"] == ["GPTBot"]
+    assert set(robots_txt["blocked_ai_crawlers"]) == set(AI_CRAWLERS) - {"GPTBot"}
+
+
+def test_check_robots_txt_leaves_crawlers_unmentioned_when_no_group_applies():
+    robots_txt = _check_robots("User-agent: Bingbot\nDisallow: /\n")
+
+    assert set(robots_txt["unmentioned_ai_crawlers"]) == set(AI_CRAWLERS)
 
 
 @pytest.mark.parametrize("input_url, robots_url", [
