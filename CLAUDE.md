@@ -30,6 +30,7 @@ parallel. If research fails, both are skipped and the API returns 422, no PDF.
 `mcp_server.py` reads `outputs/` and scores with `audit.py`. Its stdout carries messages to Claude,
 so nothing in it may print. `start_audit` runs `audit.py run` in the background, one at a time, and
 logs to `outputs/jobs/`. It must never get a tool that approves, edits, rejects or creates a PDF.
+The `/audit-summary` skill (`.claude/skills/audit-summary/SKILL.md`) briefs you on a saved audit using only its read-only tools.
 
 Local audits can turn on web search with `--web-search`. The API never does.
 - **Off:** measures what the model says from its training data.
