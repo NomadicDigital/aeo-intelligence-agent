@@ -3,6 +3,8 @@ from unittest.mock import MagicMock
 import pytest
 
 import pdf_generator
+import weasyprint  # must come after pdf_generator, which sets its library path on macOS
+from weasyprint.urls import URLFetcher
 
 
 @pytest.fixture
@@ -12,10 +14,10 @@ def render(monkeypatch, tmp_path):
     monkeypatch.setattr(pdf_generator, "HTML", html)
     monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
 
-    def _render(prospect_visibility):
+    def _render(prospect_visibility, business_name="Acme Co", input_url="https://example.com"):
         pdf_generator.generate_pdf(
-            business_name="Acme Co",
-            input_url="https://example.com",
+            business_name=business_name,
+            input_url=input_url,
             overall_score=5,
             high_level_summary="Summary",
             key_improvements=[],
@@ -48,3 +50,26 @@ def test_pdf_does_not_mention_failures_when_there_are_none(render):
 
     assert "2 BENCHMARK QUERIES" in html
     assert "FAILED" not in html
+
+
+@pytest.mark.parametrize("business_name, input_url", [
+    ("QuickBooks UK", "https://quickbooks.intuit.com/uk/"),
+    (
+        "The Worshipful Company of Chartered Accountants, Bookkeepers and Payroll Professionals",
+        "https://www.worshipful-company-of-chartered-accountants.example.co.uk/services/" + "a" * 120,
+    ),
+])
+def test_page_1_text_stays_inside_the_page(render, business_name, input_url):
+    html = render(
+        {"total_prospect_score": 50.0, "query_breakdown": {"q1": 1, "q2": 0}, "failed_queries": {}},
+        business_name=business_name,
+        input_url=input_url,
+    )
+
+    # Checks where the text is drawn: clipped text is still in the HTML and the PDF
+    # Only data: URLs (the logo) are loaded, not the web fonts, so the test stays offline
+    fetcher = URLFetcher(allowed_protocols=["data"])
+    page = weasyprint.HTML(string=html, url_fetcher=fetcher).render().pages[0]
+    lines = [box for box in page._page_box.descendants() if hasattr(box, "text") and box.text.strip()]
+    assert "".join(input_url.split()) in "".join(line.text for line in lines).replace(" ", "")
+    assert [line.text for line in lines if line.position_x + line.width > page.width] == []
