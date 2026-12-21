@@ -1,11 +1,11 @@
 from unittest.mock import MagicMock
 
 from agents import report as report_module
-from agents.report import generate_initial_score, report
+from agents.report import ReportOutput, calculate_score, report
 
 
-def test_generate_initial_score_combines_signals():
-    score = generate_initial_score(
+def test_calculate_score_combines_signals():
+    score = calculate_score(
         llms_txt=True,
         llms_full_text=False,
         schema=True,
@@ -17,8 +17,8 @@ def test_generate_initial_score_combines_signals():
     assert score == 8
 
 
-def test_generate_initial_score_gives_no_robots_points_when_all_ai_crawlers_blocked():
-    score = generate_initial_score(
+def test_calculate_score_gives_no_robots_points_when_all_ai_crawlers_blocked():
+    score = calculate_score(
         llms_txt=False,
         llms_full_text=False,
         schema=False,
@@ -30,8 +30,8 @@ def test_generate_initial_score_gives_no_robots_points_when_all_ai_crawlers_bloc
     assert score == 0
 
 
-def test_generate_initial_score_scales_robots_points_by_crawlers_allowed():
-    score = generate_initial_score(
+def test_calculate_score_scales_robots_points_by_crawlers_allowed():
+    score = calculate_score(
         llms_txt=False,
         llms_full_text=False,
         schema=True,
@@ -46,7 +46,6 @@ def test_generate_initial_score_scales_robots_points_by_crawlers_allowed():
 
 def _extraction(**overrides):
     defaults = dict(
-        overall_score=5,
         key_improvements="1. Do X\n2. Do Y",
         high_level_summary="Summary",
         visibility_insight="Insight",
@@ -97,6 +96,21 @@ def test_report_success_generates_pdf(monkeypatch):
     assert "errors" not in result
 
 
+def test_report_uses_the_calculated_score_not_the_models(monkeypatch):
+    # The model returns a score anyway: it must not reach the result or the PDF
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction(overall_score=2))
+    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
+    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
+
+    result = report(_base_state(prospect_visibility={"total_prospect_score": 100}))
+
+    # 3 (schema) + 2 (robots) + 4 (visibility) = 9
+    assert result["overall_score"] == 9
+    assert generate_pdf.call_args.kwargs["overall_score"] == 9
+    assert "9/10" in structured_llm.invoke.call_args.args[0][1]["content"]
+    assert "overall_score" not in ReportOutput.model_fields
+
+
 def test_report_retries_structured_output_on_validation_error(monkeypatch):
     extraction = _extraction()
     structured_llm = _stub_llm(monkeypatch, side_effect=[ValueError("missing quick_win"), extraction])
@@ -109,13 +123,13 @@ def test_report_retries_structured_output_on_validation_error(monkeypatch):
     assert result["pdf_path"] == "/tmp/report.pdf"
 
 
-def test_report_falls_back_to_initial_score_after_exhausting_retries(monkeypatch):
+def test_report_keeps_the_calculated_score_after_exhausting_retries(monkeypatch):
     _stub_llm(monkeypatch, side_effect=ValueError("missing quick_win"))
 
     result = report(_base_state())
 
     assert "errors" in result
-    assert "overall_score" in result
+    assert result["overall_score"] == 5
     assert "pdf_path" not in result
 
 

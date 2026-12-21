@@ -17,29 +17,28 @@ class KeyImprovement(BaseModel):
 
 
 class ReportOutput(BaseModel):
-    overall_score: int = Field(description="Overall AEO score between 0-10 based on the provided initial_score. Do not deviate significantly from the initial_score provided.")
     key_improvements: List[KeyImprovement] = Field(description="Exactly 3 key improvements the website can make to improve AEO, ranked by impact.")
     high_level_summary: str = Field(description="1 concise paragraph giving a high level summary of the information in the report and the brand's overall performance")
     visibility_insight: str = Field(description="1 sentence comparing the prospect's visibility to the competitor's")
     quick_win: str = Field(description="Identify and concisely describe the single most impactful thing the client do today to improve AEO performance")
 
-def generate_initial_score(llms_txt, llms_full_text, schema, robots_txt, prospect_visibility_score, blocked_ai_crawlers=0):
+def calculate_score(llms_txt, llms_full_text, schema, robots_txt, prospect_visibility_score, blocked_ai_crawlers=0):
     """
-    This function generates an initial score based on the outputs from the Technical Audit & Visbility analysis
-    agents
+    This function calculates the overall score out of 10 from the outputs of the Technical Audit & Visbility analysis
+    agents. It is the only source of the score: the model explains it but can't change it.
     """
-    prospect_initial_score = 0
+    score = 0
     if llms_txt or llms_full_text:
-        prospect_initial_score+=1
+        score+=1
     if schema:
-        prospect_initial_score+=3
+        score+=3
     if robots_txt:
         # Only award the robots.txt points for AI crawlers it lets in
         allowed_share = (len(AI_CRAWLERS) - blocked_ai_crawlers) / len(AI_CRAWLERS)
-        prospect_initial_score+=2 * allowed_share
+        score+=2 * allowed_share
     visbility_optimisation_score = (prospect_visibility_score / 100)*4
-    prospect_initial_score += visbility_optimisation_score
-    return round(prospect_initial_score)
+    score += visbility_optimisation_score
+    return round(score)
 
 
 def invoke_structured_report_with_retry(structured_llm, messages, max_attempts=MAX_REPORT_ATTEMPTS):
@@ -81,8 +80,8 @@ def report(state:AgentState) -> AgentState:
             "so visibility could not be measured."
         ]}
 
-    # Step 1: Generate initial score
-    initial_score = generate_initial_score(
+    # Step 1: Calculate the score
+    overall_score = calculate_score(
         state.get('llms_txt', {}).get('exists', False),
         state.get('llms_full_txt', {}).get('exists', False),
         state.get('schema', {}).get('exists', False),
@@ -118,9 +117,12 @@ def report(state:AgentState) -> AgentState:
         **Questions that failed and are excluded from every percentage:** {len(failed_queries)}
         **Competitor visibility:** {state['competitor_visibility']}
 
-        **Calculated Initial Score:** {initial_score}/10
+        **Overall score:** {overall_score}/10
+        The score is made up of: schema (3 points), robots.txt access for AI crawlers (up to 2),
+        llms.txt or llms-full.txt (1) and AI visibility (up to 4).
 
-        Please generate the report based on this data.
+        Please generate the report based on this data. The overall score is final: explain what
+        led to it, and never state or suggest a different score.
         """
         
         logger.info("Passing context data into structured Claude model")
@@ -129,7 +131,7 @@ def report(state:AgentState) -> AgentState:
             {"role": "user", "content": user_prompt}
         ])
 
-        logger.info("Report extraction successful: overall_score=%s", extraction.overall_score)
+        logger.info("Report extraction successful: overall_score=%s", overall_score)
         logger.debug(
             "Report fields: key_improvements=%s high_level_summary=%s visibility_insight=%s quick_win=%s",
             extraction.key_improvements,
@@ -139,7 +141,7 @@ def report(state:AgentState) -> AgentState:
         )
 
         result = {
-            "overall_score": extraction.overall_score,
+            "overall_score": overall_score,
             "high_level_summary": extraction.high_level_summary,
             "key_improvements": extraction.key_improvements,
             "visibility_insight": extraction.visibility_insight,
@@ -150,7 +152,7 @@ def report(state:AgentState) -> AgentState:
             pdf_path = generate_pdf(
                 business_name=state["business_name"],
                 input_url=state["input_url"],
-                overall_score=extraction.overall_score,
+                overall_score=overall_score,
                 high_level_summary=extraction.high_level_summary,
                 key_improvements=extraction.key_improvements,
                 visibility_insight=extraction.visibility_insight,
@@ -175,6 +177,6 @@ def report(state:AgentState) -> AgentState:
         error_msg = f"Report LLM response failed: {str(e)}"
         logger.error(error_msg)
         return {
-            "overall_score": initial_score,
+            "overall_score": overall_score,
             "errors": [error_msg]
         }
