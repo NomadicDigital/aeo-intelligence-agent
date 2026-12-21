@@ -140,6 +140,8 @@ def test_run_shows_the_flagged_claims(pipeline, capsys):
     assert "checked 2 claims and flagged 1" in output
     assert 'UNSUPPORTED: "Win"' in output
     assert '"Summary"' not in output
+    # Two titles, two descriptions and the visibility insight aren't quoted
+    assert "Parts of the draft the reviewer didn't check: 5." in output
 
 
 def test_run_says_when_the_draft_was_not_reviewed(pipeline, capsys):
@@ -348,6 +350,34 @@ def test_review_shows_the_draft_the_flags_and_what_the_reviewer_cannot_check(pip
         assert expected in output
     assert _read(path)["status"] == "pending"
     render_pdf_module.generate_pdf.assert_not_called()
+
+
+def test_review_shows_unchecked_text_without_changing_the_file_or_blocking_approval(pending, person, capsys):
+    before = pending.read_text()
+
+    person(pending)
+
+    output = capsys.readouterr().out
+    section = output[output.index("NOT CHECKED BY THE REVIEWER"):output.index("CHECK THESE YOURSELF")]
+    assert 'Visibility insight: "Insight"' in section
+    assert 'Change 1 title: "First"' in section
+    assert '"Win"' not in section
+    assert pending.read_text() == before
+
+    assert person(pending, "approve", "Fine") == 0
+
+
+def test_an_unreviewed_draft_has_no_unchecked_section(pipeline, person, capsys):
+    _review_model().invoke.side_effect = RuntimeError("overloaded")
+    audit.main(["run", URL])
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    person(path)
+
+    output = capsys.readouterr().out
+    assert "NOT REVIEWED: overloaded" in output
+    assert "NOT CHECKED BY THE REVIEWER" not in output
+    assert "didn't check" not in output
 
 
 def test_approving_a_flagged_draft_needs_a_reason_and_creates_the_pdf(pending, person):

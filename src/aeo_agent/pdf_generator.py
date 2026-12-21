@@ -53,12 +53,13 @@ def generate_pdf(
         for name, score in sorted_competitors
     ]
 
+    # The score mixes technical checks and visibility, so the label can't describe just one
     if overall_score >= 7:
-        score_verdict = "Strong AEO foundation"
+        score_verdict = "Strong result on the checks in this audit"
     elif overall_score >= 4:
-        score_verdict = "Partial visibility — room to grow"
+        score_verdict = "Mixed result on the checks in this audit"
     else:
-        score_verdict = "Significant visibility gaps"
+        score_verdict = "Weak result on the checks in this audit"
 
     env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)))
     template = env.get_template("report.html")

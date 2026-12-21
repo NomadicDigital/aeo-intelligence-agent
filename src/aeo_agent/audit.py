@@ -22,7 +22,7 @@ from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from agents.render_pdf import render_pdf
 from agents.report import ReportOutput, calculate_score
-from agents.reviewer import REVIEW_MODEL, draft_fields, flagged_claims, format_draft, reviewer
+from agents.reviewer import REVIEW_MODEL, draft_fields, flagged_claims, format_draft, reviewer, unchecked_text
 from agents.visibility_analysis import score_answers
 from graph import local_app
 from state import initial_state
@@ -197,6 +197,15 @@ def print_review(review: Dict[str, Any]) -> None:
         print(f"  {claim['evidence']}")
 
 
+def print_unchecked(audit: Dict[str, Any]) -> None:
+    """For information only: it includes titles and suggested tests, which the reviewer isn't asked to quote."""
+    unchecked = unchecked_text(audit["draft"], audit["review"]["claims"])
+    if not unchecked:
+        print("Nothing: the reviewer's quotes cover the whole draft.")
+    for label, text in unchecked:
+        print(f'  {label}: "{text}"')
+
+
 def print_for_decision(audit: Dict[str, Any]) -> None:
     """Shows everything a person needs to decide, including what the reviewer has no way to check."""
     def heading(text):
@@ -210,6 +219,9 @@ def print_for_decision(audit: Dict[str, Any]) -> None:
     print(format_draft(audit["draft"]))
     heading("REVIEW")
     print_review(audit["review"])
+    if audit["review"]["status"] == "reviewed":  # otherwise none of the draft was checked
+        heading("NOT CHECKED BY THE REVIEWER")
+        print_unchecked(audit)
     heading("CHECK THESE YOURSELF: the reviewer assumes they are right")
     print(f"Brand name: {audit['business_name']}")
     print(f"Also counted as the brand: {', '.join(audit['brand_aliases']) or 'nothing else'}")
@@ -411,6 +423,9 @@ def run(url: str, questions: List[str]) -> int:
         print_scores(audit, audit["scores"])
         if audit["review"]:
             print_review(audit["review"])
+            if audit["review"]["status"] == "reviewed":
+                count = len(unchecked_text(audit["draft"], audit["review"]["claims"]))
+                print(f"\nParts of the draft the reviewer didn't check: {count}. The review command shows them.")
         path = save_audit(audit)
         print(f"\nAudit saved to: {path}")
         if audit["status"] == "pending":

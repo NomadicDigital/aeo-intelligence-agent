@@ -233,7 +233,7 @@ python src/aeo_agent/audit.py rescore outputs/<file>.json
 
 The decision, time, reason, original draft and final draft are saved in the audit file. A decided audit can't be decided again. If the scoring code has changed since the draft was written, the audit can only be rejected.
 
-The reviewer is a model and can miss things. It also can't check its own inputs, such as the brand names and competitors, so `review` lists those for you to check.
+The reviewer is a model and can miss things. It also can't check its own inputs, such as the brand names and competitors, so `review` lists those for you to check. It also shows any draft text the reviewer didn't quote, under "NOT CHECKED BY THE REVIEWER".
 
 ---
 

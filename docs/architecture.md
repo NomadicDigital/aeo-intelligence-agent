@@ -300,6 +300,7 @@ The API returns the PDF in its response and deletes the file. Nothing is emailed
 
 * A review only counts for the exact text it checked. An edited draft needs a new, successful review before it can be approved.
 * Approving a flagged draft, or an original draft that wasn't reviewed, needs a written reason.
+* Draft text that no reviewer quote covers is listed for the person to read. Code works this out when the audit is shown. It doesn't block approval.
 * The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked.
 * If the PDF can't be created, the audit goes back to `pending`.
 

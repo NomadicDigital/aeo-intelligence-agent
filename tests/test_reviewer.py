@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from agents import reviewer as reviewer_module
-from agents.reviewer import ReviewOutput, flagged_claims, reviewer
+from agents.reviewer import ReviewOutput, flagged_claims, reviewer, unchecked_text
 from audit_limits import audit_limits
 
 DRAFT = {
@@ -137,3 +137,70 @@ def test_the_reviewer_asks_the_api_to_enforce_the_output_format(model):
     assert reviewer_module.ChatAnthropic.call_args.kwargs["model"] == "claude-sonnet-5"
     llm = reviewer_module.ChatAnthropic.return_value
     llm.with_structured_output.assert_called_once_with(ReviewOutput, method="json_schema")
+
+
+def _unchecked(insight, *quotes, **other_fields):
+    """What is left unchecked in a draft that only has text in the fields given."""
+    draft = {"high_level_summary": "", "key_improvements": [], "visibility_insight": insight, "quick_win": "", **other_fields}
+    return unchecked_text(draft, [{"quote": quote} for quote in quotes])
+
+
+def test_the_skipped_zoho_books_claim_is_shown():
+    # The exact text and quotes from a live audit. Zoho Books was tied, not ahead, and nothing showed it was skipped
+    insight = (
+        "At 50.0% visibility, QuickBooks UK was mentioned less often than Xero and Wave (87.5% each) and Zoho Books "
+        "(50.0%, tied), but more often than Sage 50 (37.5%) and FreshBooks (25.0%) in the answers tested."
+    )
+
+    assert _unchecked(
+        insight,
+        "At 50.0% visibility, QuickBooks UK was mentioned less often than Xero and Wave (87.5% each)",
+        "but more often than Sage 50 (37.5%) and FreshBooks (25.0%) in the answers tested",
+    ) == [("Visibility insight", "and Zoho Books (50.0%, tied)")]
+
+
+def test_a_fully_covered_draft_has_nothing_unchecked():
+    draft_quotes = [
+        DRAFT["high_level_summary"], DRAFT["visibility_insight"], DRAFT["quick_win"],
+        DRAFT["key_improvements"][0]["title"], DRAFT["key_improvements"][0]["description"],
+    ]
+
+    assert unchecked_text(DRAFT, [{"quote": quote} for quote in draft_quotes]) == []
+
+
+def test_overlapping_quotes_cover_their_combined_text():
+    assert _unchecked("Acme trails Xero and Sage today.", "Acme trails Xero", "trails Xero and Sage", "Xero") == [
+        ("Visibility insight", "today."),
+    ]
+
+
+def test_each_quote_covers_one_place():
+    text = "Acme leads. Xero trails. Acme leads."
+
+    # Quoted once, so the repeat wasn't checked
+    assert _unchecked(text, "Acme leads.", "Xero trails.") == [("Visibility insight", "Acme leads.")]
+    # Quoted twice, so both were
+    assert _unchecked(text, "Acme leads.", "Xero trails.", "Acme leads.") == []
+    # The same applies when the repeat is in another field
+    assert _unchecked("Acme leads.", "Acme leads.", quick_win="Acme leads.") == [("Test first", "Acme leads.")]
+    # Repeating a quote more often than its text appears covers nothing else
+    assert _unchecked("Acme leads. Xero trails.", "Acme leads.", "Acme leads.") == [("Visibility insight", "Xero trails.")]
+
+
+@pytest.mark.parametrize("gap, shown", [
+    (", and ", None),
+    (" \u2014 while the ", None),
+    ("; ", None),
+    (" and 3 ", "and 3"),  # a number is never ignored
+    (" (50%) ", "(50%)"),
+    (" because ", "because"),  # a cause is a claim
+    (" not ", "not"),
+])
+def test_only_punctuation_and_joining_words_are_ignored(gap, shown):
+    expected = [("Visibility insight", shown)] if shown else []
+
+    assert _unchecked(f"Acme leads{gap}Xero trails", "Acme leads", "Xero trails") == expected
+
+
+def test_a_quote_that_is_not_in_the_draft_covers_nothing():
+    assert _unchecked("Acme leads.", "Acme wins.", " ") == [("Visibility insight", "Acme leads.")]

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any, Dict, List, Literal, Tuple
 
 from langchain_anthropic import ChatAnthropic
@@ -12,6 +13,13 @@ from state import AgentState
 logger = logging.getLogger(__name__)
 
 REVIEW_MODEL = "claude-sonnet-5"
+
+# Text left between two quotes isn't shown if it is only these words. Words that give
+# a cause, such as "because", "since" and "so", are left out: they are claims.
+JOINING_WORDS = {
+    "a", "also", "although", "and", "as", "but", "however", "or", "that", "the", "though", "whereas", "which",
+    "while", "who", "with", "yet",
+}
 
 
 class ClaimCheck(BaseModel):
@@ -114,6 +122,41 @@ def quote_in_draft(quote: str, draft: Dict[str, Any]) -> bool:
 def flagged_claims(review: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The claims a person needs to look at: not supported, or quoted from text that isn't in the draft."""
     return [c for c in review["claims"] if c["verdict"] != "supported" or not c["quote_in_draft"]]
+
+
+def unchecked_text(draft: Dict[str, Any], claims: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    """
+    The parts of each field that no claim quotes, so a person can see what the reviewer
+    skipped. A quote covers one place in the draft: if the same words appear again and
+    weren't quoted again, the repeat is shown.
+    """
+    fields = draft_fields(draft)
+    covered = [[False] * len(text) for _, text in fields]
+    for claim in claims:
+        quote = claim["quote"]
+        if not quote.strip():
+            continue
+        places = [
+            (marks, slice(start, start + len(quote)))
+            for (_, text), marks in zip(fields, covered)
+            for start in range(len(text)) if text.startswith(quote, start)
+        ]
+        # The first place that isn't already covered, or none if they all are
+        for marks, place in places:
+            if not all(marks[place]):
+                marks[place] = [True] * len(quote)
+                break
+
+    unchecked = []
+    for (label, text), marks in zip(fields, covered):
+        gaps = "".join("\0" if mark else letter for letter, mark in zip(text, marks)).split("\0")
+        for gap in gaps:
+            words = re.findall(r"\w+", gap.lower())
+            # Numbers are never joining words, so text with a number is always shown
+            if any(word not in JOINING_WORDS for word in words):
+                # Drop punctuation left over from the sentence around the gap
+                unchecked.append((label, re.sub(r"^[.,;:]\s", "", gap).strip().rstrip(",;:")))
+    return unchecked
 
 
 def reviewer(state: AgentState) -> AgentState:
