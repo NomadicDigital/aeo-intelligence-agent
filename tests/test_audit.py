@@ -20,7 +20,7 @@ from agents.render_pdf import render_pdf
 from agents.research import ResearchExtraction
 from agents.reviewer import ReviewOutput, build_evidence
 from state import initial_state
-from web_search_responses import real_response
+from web_search_responses import found, query, real_response, response, text
 
 URL = "https://quickbooks.intuit.com/uk/"
 QUESTIONS_FILE = Path(__file__).parent.parent / "questions" / "quickbooks_uk.txt"
@@ -284,6 +284,81 @@ def test_quickbooks_uk_questions_are_non_branded():
 
     assert len(questions) == 8
     assert not any(name in " ".join(questions).lower() for name in ("quickbooks", "intuit"))
+
+
+# --------------------------------------------------
+# Citations: only when web search is on
+# --------------------------------------------------
+
+UK_PAGE = "https://quickbooks.intuit.com/uk/accounting/"
+
+
+@pytest.fixture
+def searched(pipeline, tmp_path, capsys):
+    """The path of a pending audit with web search on. Its two answers cite QuickBooks once and mention it once."""
+    pipeline.bind_tools.return_value.invoke.side_effect = [
+        response(query(), found(UK_PAGE), text("This one does VAT.", UK_PAGE, "https://www.gov.uk/vat"), searches=1),
+        response(query(), found(UK_PAGE), text("Try QuickBooks.", "https://www.gov.uk/mtd"), searches=1),
+    ]
+    questions = tmp_path / "questions.txt"
+    questions.write_text("q1\nq2\n")
+    assert audit.main(["run", URL, "--questions", str(questions), "--web-search", "--country", "GB"]) == 0
+    capsys.readouterr()
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    return path
+
+
+def test_citations_are_saved_with_the_scores_but_do_not_change_the_overall_score(searched):
+    scores = _read(searched)["scores"]
+
+    assert scores["citations"] == {
+        "prospect_citation_rate": 50.0,
+        "cited": {"q1": 1, "q2": 0},
+        "mentioned_not_cited": ["q2"],
+        "cited_not_mentioned": ["q1"],
+        "answered_without_searching": [],
+        "prospect_pages": [{"url": UK_PAGE, "questions": 1, "under_audited_path": True}],
+        "cited_domains": [{"domain": "gov.uk", "questions": 2}, {"domain": "quickbooks.intuit.com", "questions": 1}],
+    }
+    assert scores["mentioned"] == {"q1": 0, "q2": 1}
+    assert scores["overall_score"] == 8  # 1 (llms) + 3 (schema) + 2 (robots) + 50% of 4 (mentions only)
+
+
+def test_rescore_recalculates_citations_without_calling_any_api(searched, monkeypatch, capsys):
+    for module in (research_module, visibility_module, report_module, reviewer_module):
+        monkeypatch.setattr(module, "ChatAnthropic", MagicMock(side_effect=AssertionError("API called")))
+    monkeypatch.setattr(technical_module.requests, "get", MagicMock(side_effect=AssertionError("API called")))
+
+    assert audit.main(["rescore", str(searched)]) == 0
+    output = capsys.readouterr().out
+    assert "Answers that cite quickbooks.intuit.com or a subdomain of it: 50.0%" in output
+    assert "Mentioned but not cited: 1\n  q2" in output
+    assert "Cited but not mentioned: 1\n  q1" in output
+    assert f"{UK_PAGE} (under the audited path, answers: 1)" in output
+    assert "  2  gov.uk\n  1  quickbooks.intuit.com" in output
+    assert "Same as the saved scores." in output
+
+    saved = _read(searched)
+    saved["web_searches"]["q1"]["citations"] = []
+    searched.write_text(json.dumps(saved))
+    audit.main(["rescore", str(searched)])
+    output = capsys.readouterr().out
+    assert "or a subdomain of it: 0.0%" in output
+    assert "Changed." in output
+
+
+def test_an_audit_saved_before_web_search_was_added_can_still_be_approved(pending, person, capsys):
+    saved = _read(pending)
+    assert "citations" not in saved["scores"]  # adding it would block the approval of every older audit
+    del saved["country"], saved["web_searches"]
+    pending.write_text(json.dumps(saved))
+
+    assert audit.main(["rescore", str(pending)]) == 0
+    output = capsys.readouterr().out
+    assert "Same as the saved scores." in output
+    assert "cite" not in output
+
+    assert person(pending, "approve", "Fine") == 0
 
 
 # --------------------------------------------------

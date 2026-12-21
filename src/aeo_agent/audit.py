@@ -25,6 +25,7 @@ from agents.render_pdf import render_pdf
 from agents.report import ReportOutput, calculate_score
 from agents.reviewer import REVIEW_MODEL, draft_fields, flagged_claims, format_draft, reviewer, unchecked_text
 from agents.visibility_analysis import score_answers
+from citations import domain, score_citations
 from graph import local_app
 from state import initial_state
 
@@ -46,7 +47,8 @@ def load_questions(path) -> List[str]:
 def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
     """
     Scores a saved audit from its raw answers, with the same code as a live run
-    and no API calls. The scores are None if every question failed.
+    and no API calls. The scores are None if every question failed. Citations are
+    only added if web search was on, so the scores of older audits still match.
     """
     visibility = score_answers(
         audit["business_name"],
@@ -67,12 +69,16 @@ def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
             prospect_score,
             len(technical["blocked_ai_crawlers"]),
         )
-    return {
+    mentioned = visibility["prospect_visibility"]["query_breakdown"]
+    scores = {
         "overall_score": overall_score,
         "prospect_visibility": prospect_score,
         "competitor_visibility": visibility["competitor_visibility"],
-        "mentioned": visibility["prospect_visibility"]["query_breakdown"],
+        "mentioned": mentioned,
     }
+    if audit["web_search"]:
+        scores["citations"] = score_citations(audit["url"], mentioned, audit["web_searches"])
+    return scores
 
 
 def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -145,6 +151,7 @@ def state_from_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
         "competitor_visibility": scores["competitor_visibility"],
         "raw_answers": audit["answers"],
         "web_searches": audit.get("web_searches", {}),  # not in audits saved before web search was added
+        "citations": scores.get("citations"),
         "visibility_model": audit["model"],
         "web_search": audit["web_search"],
         "country": audit.get("country"),
@@ -181,10 +188,30 @@ def web_search_status(audit: Dict[str, Any]) -> str:
     return f"web search on ({audit['country'] or 'no country set'})"
 
 
-def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
-    def percent(value):
-        return "not measured" if value is None else f"{value:.1f}%"
+def percent(value: Optional[float]) -> str:
+    return "not measured" if value is None else f"{value:.1f}%"
 
+
+def print_citations(audit: Dict[str, Any], citations: Dict[str, Any]) -> None:
+    """Shows which websites the answers cite. A mention is the brand's name in an answer; a citation is a link."""
+    def questions(title, items):
+        print(f"{title}: {len(items) or 'none'}")
+        for question in items:
+            print(f"  {question}")
+
+    print(f"\nAnswers that cite {domain(audit['url'])} or a subdomain of it: {percent(citations['prospect_citation_rate'])}")
+    questions("Mentioned but not cited", citations["mentioned_not_cited"])
+    questions("Cited but not mentioned", citations["cited_not_mentioned"])
+    print(f"Pages it was cited for: {len(citations['prospect_pages']) or 'none'}")
+    for page in citations["prospect_pages"]:
+        place = "under" if page["under_audited_path"] else "outside"
+        print(f"  {page['url']} ({place} the audited path, answers: {page['questions']})")
+    print("Domains cited, by number of answers:")
+    for item in citations["cited_domains"]:
+        print(f"  {item['questions']}  {item['domain']}")
+
+
+def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
     overall = scores["overall_score"]
     print(f"{audit['business_name']} ({audit['url']}), audited {audit['date']}")
     print(f"Model: {audit['model']}, {web_search_status(audit)}")
@@ -193,6 +220,8 @@ def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
     print(f"Visibility: {percent(scores['prospect_visibility'])}")
     for name, score in scores["competitor_visibility"].items():
         print(f"  {name}: {percent(score)}")
+    if "citations" in scores:
+        print_citations(audit, scores["citations"])
 
 
 def print_review(review: Dict[str, Any]) -> None:

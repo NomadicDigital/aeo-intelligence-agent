@@ -55,19 +55,20 @@ def test_visibility_analysis_has_no_search_tool_when_web_search_is_off(monkeypat
     llm.bind_tools.assert_not_called()
     llm.invoke.assert_called_once_with([{"role": "user", "content": "q1"}])
     assert result["web_searches"] == {}
+    assert "citations" not in result
 
 
 def test_visibility_analysis_with_web_search_scores_only_the_final_answers(monkeypatch):
     llm = _stub_llm(monkeypatch, responses=[])
     llm.bind_tools.return_value.invoke.side_effect = [
-        response(text("Acme Co may be one."), query(), found("https://widget.com/"), text("Try Widget Corp."), searches=1),
+        response(text("Acme Co may be one."), query(), found("https://widget.com/"), text("Try Widget Corp.", "https://widget.com/"), searches=1),
         response(text("Acme Co is good.")),
         response(query(), search_error("unavailable"), text("Sorry, try later.")),
     ]
 
     result = visibility_analysis({
-        "business_name": "Acme Co", "competitors": ["Widget Corp"], "core_queries": ["q1", "q2", "q3"],
-        "web_search": True, "country": "GB",
+        "input_url": "https://acme.com/", "business_name": "Acme Co", "competitors": ["Widget Corp"],
+        "core_queries": ["q1", "q2", "q3"], "web_search": True, "country": "GB",
     })
 
     [tool] = llm.bind_tools.call_args.args[0]
@@ -81,6 +82,8 @@ def test_visibility_analysis_with_web_search_scores_only_the_final_answers(monke
     assert {question: record["status"] for question, record in result["web_searches"].items()} == {
         "q1": "searched", "q2": "answered without searching", "q3": "failed",
     }
+    assert result["citations"]["cited_domains"] == [{"domain": "widget.com", "questions": 1}]
+    assert result["citations"]["cited"] == {"q1": 0, "q2": 0}
 
 
 def test_visibility_analysis_counts_aliases_and_ignores_partial_words(monkeypatch):
