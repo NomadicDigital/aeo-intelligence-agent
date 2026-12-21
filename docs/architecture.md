@@ -14,8 +14,16 @@ graph TD
     Tech --> Report
     Vis --> Report
 
-    Report --> END((END))
+    Report -- API --> PDF[PDF Node]
+    PDF --> END((END))
+
+    Report -- Local audit --> Reviewer[Reviewer Node]
+    Reviewer --> END
+
+    Report -- No draft --> END
 ```
+
+A local audit ends without a PDF. It is saved as pending until a person approves, edits or rejects it (see section 7).
 
 ---
 
@@ -23,7 +31,7 @@ graph TD
 
 ### Fault Tolerance
 
-Node failures should not terminate the workflow. Errors are captured in shared state and surfaced gracefully within the final report.
+Node failures should not terminate the workflow. Errors are captured in shared state. If there is no report, the API returns them in a 422 response and the local command prints them.
 
 ### Parallel Execution
 
@@ -46,23 +54,27 @@ The `AgentState` acts as the shared memory of the pipeline.
 A strictly typed schema ensures consistency across all workflow stages. The `errors` field uses `operator.add` as a reducer, allowing multiple parallel nodes to append error messages without overwriting one another.
 
 ```python
-from typing import TypedDict, List, Dict, Any, Annotated
+from typing import TypedDict, List, Dict, Any, Annotated, Optional
 import operator
 
 
 class AgentState(TypedDict):
     # Input
-    url: str
-    email: str
+    input_url: str
+    fixed_queries: List[str]
+    email: str  # not used
+    audit_date: str
 
     # System State
     errors: Annotated[List[str], operator.add]
 
     # Research
     business_name: str
+    brand_aliases: List[str]
     description: str
     competitors: List[str]
     core_queries: List[str]
+    raw_html: Optional[str]
 
     # Technical Audit
     llms_txt: Dict[str, Any]
@@ -71,12 +83,20 @@ class AgentState(TypedDict):
     schema: Dict[str, Any]
 
     # Visibility Analysis
-    prospect_visibility: Dict[str, int]
-    competitor_visibility: Dict[str, Dict[str, int]]
+    prospect_visibility: Dict[str, Any]
+    competitor_visibility: Dict[str, int]
+    raw_answers: Dict[str, str]
+    visibility_model: str
+    web_search: Optional[bool]
 
     # Report
     overall_score: int
-    high_level_summary: str
+    draft: Optional[Dict[str, Any]]
+
+    # Reviewer (local audits only)
+    review: Optional[Dict[str, Any]]
+
+    # PDF (API only)
     pdf_path: str
 ```
 
@@ -86,12 +106,16 @@ class AgentState(TypedDict):
 
 Each node is responsible for updating a distinct portion of the shared state.
 
-| Node                | State Fields Updated                                          |
-| ------------------- | ------------------------------------------------------------- |
-| Research            | `business_name`, `description`, `competitors`, `core_queries` |
-| Technical Audit     | `llms_txt`, `llms_full_txt`, `robots_txt`, `schema`           |
-| Visibility Analysis | `prospect_visibility`, `competitor_visibility`                |
-| Report              | `overall_score`, `high_level_summary`, `pdf_path`             |
+| Node                | State Fields Updated                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| Research            | `business_name`, `brand_aliases`, `description`, `competitors`, `core_queries`, `raw_html`            |
+| Technical Audit     | `llms_txt`, `llms_full_txt`, `robots_txt`, `schema`                                                   |
+| Visibility Analysis | `prospect_visibility`, `competitor_visibility`, `raw_answers`, `visibility_model`, `web_search`       |
+| Report              | `overall_score`, `draft`                                                                              |
+| Reviewer            | `review`                                                                                              |
+| PDF                 | `pdf_path`                                                                                            |
+
+Any node can also add to `errors`, except the Reviewer, which records its error in `review`.
 
 This ownership model enables safe parallel execution without state collisions.
 
@@ -141,7 +165,7 @@ Updates:
 
 Responsible for:
 
-* Measuring brand visibility across AI search platforms
+* Asking one model each question directly, with web search off
 * Evaluating prospect visibility
 * Comparing visibility against identified competitors
 
@@ -159,17 +183,39 @@ Updates:
 Responsible for:
 
 * Aggregating outputs from all previous stages
-* Evaluating collected errors
-* Calculating scoring metrics
-* Generating executive insights
-* Producing the final PDF report
+* Calculating the score in code
+* Writing the draft: the report's text, without a PDF
 
-The Report Node generates output regardless of whether all upstream nodes completed successfully. Available data and captured errors are used to explain any missing analysis.
+If research failed or every visibility question failed, it writes no draft and returns an error instead. No PDF can be created without a draft.
 
 Updates:
 
 * `overall_score`
-* `high_level_summary`
+* `draft`
+
+---
+
+### Reviewer Node (local audits only)
+
+Responsible for:
+
+* Listing each factual claim in the draft with a verdict (supported, unsupported or contradicted) and the evidence
+* Checking in code that every quoted claim is really in the draft
+
+It can't change the draft or the score. If the call fails or returns no claims, the draft is recorded as "not reviewed", never as passed. It gets the audit's limits from `audit_limits.py`, the same list the Report Node uses.
+
+Updates:
+
+* `review`
+
+---
+
+### PDF Node
+
+Turns a draft into a PDF. It calls no model or API. In the API it runs as part of the graph. For a local audit, `audit.py review` calls it after approval.
+
+Updates:
+
 * `pdf_path`
 
 ---
@@ -200,8 +246,8 @@ Both nodes execute concurrently.
 If the website cannot be scraped or analysed:
 
 * Skip analysis stages
-* Route directly to the Report Node
-* Generate a failure summary report
+* Route directly to the Report Node, which returns an error and writes no draft
+* No PDF or failure report is created: the API returns a 422 with the errors, and the local command prints them
 
 ---
 
@@ -223,32 +269,45 @@ Execution pauses until all active analysis branches have completed.
 The Report Node then:
 
 1. Collects all state updates
-2. Merges accumulated errors
-3. Calculates scoring metrics
-4. Generates executive insights
-5. Produces the final PDF report
-
-The generated file path is stored in:
-
-```python
-pdf_path
-```
+2. Calculates the score
+3. Writes the draft
 
 ---
 
-### Stage 5: Email Delivery & Completion
-
-After report generation:
+### Stage 5: PDF or Review
 
 ```text
-Report → END
+API:    Report → PDF → END
+Local:  Report → Reviewer → END
 ```
 
-The workflow transitions to the final `END` state.
+The API returns the PDF in its response and deletes the file. Nothing is emailed.
 
 ---
 
-## 7. Architectural Benefits
+## 7. Local Approval
+
+`audit.py run` saves the audit as JSON in `outputs/`. The `status` field shows where it is:
+
+| Status     | Meaning                                                                        |
+| ---------- | ------------------------------------------------------------------------------ |
+| `pending`  | Has a draft and is waiting for a decision                                      |
+| `no draft` | The draft couldn't be written. The error is saved and it can't be approved     |
+| `approved` | A person approved it. The approval is saved before the PDF is created          |
+| `rejected` | A person rejected it. There is no PDF                                          |
+
+`audit.py review` rebuilds the pipeline's state from the file, so the Reviewer and PDF nodes run on a saved audit exactly as they do in the graph.
+
+* A review only counts for the exact text it checked. An edited draft needs a new, successful review before it can be approved.
+* Approving a flagged draft, or an original draft that wasn't reviewed, needs a written reason.
+* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked.
+* If the PDF can't be created, the audit goes back to `pending`.
+
+The pause is a saved file, not a LangGraph checkpointer: the graph has already finished, and a file survives a restart and is easy to inspect.
+
+---
+
+## 8. Architectural Benefits
 
 ### Scalability
 

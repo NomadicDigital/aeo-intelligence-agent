@@ -24,7 +24,7 @@ Built as a lead-generation tool for a digital agency's AEO consulting practice: 
 
 ## The Impact
 
-Audits that took half a day now take under 90 seconds, and run weekly for lead generation
+Through the API, audits that took half a day now take under 90 seconds. They are used for lead generation.
 
 
 
@@ -37,10 +37,15 @@ Audits that took half a day now take under 90 seconds, and run weekly for lead g
 START
   └─▶ [research]
         ├─▶ [technical_audit]     ─┐
-        └─▶ [visibility_analysis]  ┴─▶ [report] ──▶ END
+        └─▶ [visibility_analysis]  ┴─▶ [report]
+                                          ├─ API ────▶ [render_pdf] ──▶ END
+                                          └─ local ──▶ [reviewer] ──▶ END ──▶ saved as pending ──▶ a person decides ──▶ PDF
 ```
 
-Four LangGraph nodes. `technical_audit` and `visibility_analysis` fan out from `research` in parallel; LangGraph's fan-in gate holds `report` until both branches complete, then passes a merged state.
+`technical_audit` and `visibility_analysis` fan out from `research` in parallel; LangGraph's fan-in gate holds `report` until both branches complete, then passes a merged state. `report` writes a draft. What happens next depends on how the audit was started:
+
+- **API:** the draft goes straight into a PDF. There is no review or approval.
+- **Local command:** a second model checks the draft, and the audit is saved as pending. There is no PDF until a person approves it.
 
 ### What each agent does
 
@@ -50,7 +55,11 @@ Four LangGraph nodes. `technical_audit` and `visibility_analysis` fan out from `
 
 **visibility_analysis** — Uses Claude as the measurement instrument. Each generated query is fired as a real conversation; the agent checks whether the business (and each competitor) appears in the response. Produces a per-query breakdown and an aggregate visibility score.
 
-**report** — Synthesises all signals via an LLM prompt; generates a branded PDF (score circle, tech checklist, visibility bar chart, first-test callout) using WeasyPrint + Jinja2; returns it as a binary `FileResponse` — nothing is stored.
+**report** — Calculates the score in code, then synthesises all signals into a draft via an LLM prompt. The model explains the score but can't change it.
+
+**reviewer** (local only) — Checks each claim in the draft against the audit's evidence and marks it supported, unsupported or contradicted. It can't change the draft or the score. Code checks that every claim it quotes is really in the draft. If the review fails, the draft counts as not reviewed, never as passed.
+
+**render_pdf** — Puts the draft into a branded PDF (score circle, tech checklist, visibility bar chart, first-test callout) using WeasyPrint + Jinja2. It calls no model. The API returns the PDF as a binary `FileResponse` and stores nothing.
 
 ---
 
@@ -59,7 +68,7 @@ Four LangGraph nodes. `technical_audit` and `visibility_analysis` fan out from `
 | Layer | Technology |
 |---|---|
 | Orchestration | [LangGraph](https://github.com/langchain-ai/langgraph) |
-| LLM | Claude Haiku 4.5 (research, visibility) and Sonnet 5 (report) via LangChain Anthropic |
+| LLM | Claude Haiku 4.5 (research, visibility) and Sonnet 5 (report, reviewer) via LangChain Anthropic |
 | Web scraping | [Firecrawl](https://firecrawl.dev) |
 | PDF generation | WeasyPrint + Jinja2 |
 | API | FastAPI + Pydantic |
@@ -117,9 +126,11 @@ Measuring AI visibility means asking: *does this AI mention my client when answe
 
 **Cloud Run over a persistent server** — AEO audits are bursty and low-volume. A scale-to-zero container means £0 at idle; the cold-start penalty (~2–3s) is immaterial against a 60–90s pipeline.
 
-**Claude as judge over crawl-based visibility** — Scraping AI search results is fragile (paywalls, bot detection, rapidly changing UIs). Querying the model directly is stable, reproducible, and measures the actual output users see. The tradeoff is single-model coverage; multi-model support is the natural next step.
+**Claude as judge over crawl-based visibility** — Scraping AI search results is fragile (paywalls, bot detection, rapidly changing UIs). Querying a model directly is simpler and more repeatable. The tradeoff is what it measures: one model's answers from its training data, with web search off. That is not what people see in AI search products, which can search the web and use other models. Web search and multi-model support are the natural next steps.
 
 **FileResponse over object storage** — Reports are single-use and user-specific. Storing them in GCS or S3 adds infrastructure, access-control complexity, and a retention policy for no user benefit. Generating in-container and streaming the binary response is simpler and has the same UX outcome.
+
+**A saved file over a LangGraph checkpointer** — A local audit waits for approval as a JSON file, which survives a restart, can be read by a person and needs no database. The pipeline has already finished by then, so there is no paused graph to resume.
 
 **Cloud Build over GitHub Actions** — Native GCP auth eliminates the credential bootstrapping problem entirely. The cost is vendor lock-in on the CI side, which is acceptable here since the entire stack is already GCP.
 
@@ -135,10 +146,13 @@ src/aeo_agent/
 │   ├── research.py             # Business intelligence via Firecrawl + Claude
 │   ├── technical_audit.py      # robots.txt, llms.txt, schema markup checks
 │   ├── visibility_analysis.py  # Claude-as-judge visibility scoring
-│   └── report.py               # LLM synthesis + PDF generation
+│   ├── report.py               # Scoring + LLM synthesis into a draft
+│   ├── reviewer.py             # Checks the draft's claims (local only)
+│   └── render_pdf.py           # Turns a draft into a PDF
 ├── templates/
 │   └── report.html             # Jinja2 PDF template
-├── audit.py                    # Local command: save and re-score audits
+├── audit.py                    # Local command: run, approve and re-score audits
+├── audit_limits.py             # What the audit didn't measure, shared by report and reviewer
 ├── brand_matching.py           # Whole-word brand and alias matching
 ├── graph.py                    # LangGraph pipeline definition
 ├── main.py                     # FastAPI entry point, auth, CORS
@@ -152,8 +166,10 @@ tests/
 ├── test_brand_matching.py      # Brand and alias matching tests
 ├── test_graph.py               # Graph topology tests
 ├── test_pdf_generator.py       # PDF template tests
+├── test_render_pdf.py          # PDF node unit tests
 ├── test_report.py              # Scoring and report agent unit tests
 ├── test_research.py            # Research agent unit tests
+├── test_reviewer.py            # Reviewer unit tests
 ├── test_technical_audit.py     # Technical audit unit tests
 ├── test_visibility_analysis.py # Visibility agent unit tests
 └── test_pipeline_smoke.py      # Full end-to-end smoke test (excluded from CI)
@@ -194,17 +210,30 @@ curl -X POST http://localhost:8000/generate_report \
   --output report.pdf
 ```
 
-**5. Save and re-score audits (local only)**
+**5. Run, approve and re-score audits (local only)**
 
 ```bash
 # Audit a URL with a fixed set of questions (calls paid APIs)
 python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt
 
+# Read the draft and its review, then type approve, edit or reject
+python src/aeo_agent/audit.py review outputs/<file>.json
+
 # Re-score a saved audit without calling any API
 python src/aeo_agent/audit.py rescore outputs/<file>.json
 ```
 
-`run` creates the PDF and saves the questions, raw answers, failures and scores as JSON in `outputs/`. Without `--questions` it generates new questions each time, so use a fixed file to compare audits over time. The API never saves audits.
+`run` saves the questions, raw answers, failures, scores, draft and review as JSON in `outputs/`. It doesn't create a PDF. Without `--questions` it generates new questions each time, so use a fixed file to compare audits over time. The API never saves audits.
+
+`review` needs an interactive terminal, and has no flag to skip the decision:
+
+- **approve** creates the PDF. If a claim is flagged or the draft wasn't reviewed, you must give a reason.
+- **edit** opens the draft in `$EDITOR`. You can reword any text and reorder the changes to test, but not change the score. The edited draft is then reviewed again, which is a paid API call.
+- **reject** records your reason and creates no PDF.
+
+The decision, time, reason, original draft and final draft are saved in the audit file. A decided audit can't be decided again. If the scoring code has changed since the draft was written, the audit can only be rejected.
+
+The reviewer is a model and can miss things. It also can't check its own inputs, such as the brand names and competitors, so `review` lists those for you to check.
 
 ---
 

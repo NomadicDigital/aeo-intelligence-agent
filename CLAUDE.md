@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 A URL goes in; a scored AI search visibility report comes out as a PDF. It is a
-LangGraph pipeline behind a FastAPI endpoint, used for lead generation.
+LangGraph pipeline behind a FastAPI endpoint, used for lead generation. A local
+command, `audit.py`, runs the same audit with a review and an approval step.
 
 ## Flow
 
@@ -10,13 +11,19 @@ main.py                        POST /generate_report: runs the graph, returns th
   └─ research                  scrapes the site, extracts name, competitors, questions   (Firecrawl + Haiku 4.5)
        ├─ technical_audit      checks robots.txt, llms.txt, llms-full.txt, schema        (no model)
        └─ visibility_analysis  asks each question, counts who is mentioned               (Haiku 4.5, no web search)
-            └─ report          waits for both, scores, writes the text                   (Sonnet 5)
-                 └─ pdf_generator.py   fills templates/report.html, renders the PDF      (no model)
+            └─ report          waits for both, scores, writes a draft                    (Sonnet 5)
+                 └─ render_pdf         pdf_generator.py fills templates/report.html      (no model)
+
+audit.py run                   same steps up to report, then no PDF
+  └─ reviewer                  checks each claim in the draft against the evidence       (Sonnet 5)
+       └─ outputs/*.json       saved as pending
+            └─ audit.py review   a person approves, edits or rejects; only approval runs render_pdf
 ```
 
 Code is in `src/aeo_agent/`. Each node is `agents/<name>.py`; `graph.py` wires
 them and `state.py` defines the state they share. The two middle nodes run in
 parallel. If research fails, both are skipped and the API returns 422, no PDF.
+`audit_limits.py` lists what the audit didn't measure, for both report and reviewer.
 
 ## Commands
 
@@ -27,6 +34,8 @@ Run from the repo root, with the virtualenv active.
 | install | `pip install -r requirements-dev.txt`; on macOS also `brew install pango`, which WeasyPrint needs |
 | configure | `cp .env.example .env`, then fill in the keys |
 | run | `uvicorn main:app --reload --app-dir src/aeo_agent`; if `INTERNAL_API_KEY` is set, requests need an `X-API-Key` header |
+| local audit | `python src/aeo_agent/audit.py run URL --questions questions/quickbooks_uk.txt`; **calls live, paid APIs** |
+| approve | `python src/aeo_agent/audit.py review outputs/FILE.json`; needs a person at a terminal, and editing makes a paid call |
 | tests | `LANGSMITH_TRACING=false python -m pytest -q`; without the prefix, a `.env` with tracing on sends test runs to LangSmith |
 | smoke test | `python -m pytest tests/test_pipeline_smoke.py -v -s`; **calls live, paid APIs** (Firecrawl, Anthropic), so the normal test run skips it |
 
@@ -47,4 +56,4 @@ Run from the repo root, with the virtualenv active.
 
 The code breaks these rules today. Delete each line when its gap is fixed.
 
-- **Rule 4:** `generate_report()` in `main.py` returns the PDF straight to the caller, with no approval step.
+- **Rule 4:** the live API has no approval step: `generate_report()` in `main.py` returns the PDF straight to the caller. Local audits do have one.
