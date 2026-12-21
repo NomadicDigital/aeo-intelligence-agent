@@ -32,7 +32,7 @@ def get_crawler_app() -> Firecrawl:
 
 class ResearchExtraction(BaseModel):
     business_name: str = Field(description="The formal or highly recognizable name of the business.")
-    brand_aliases: List[str] = Field(description="Other names people commonly use for this exact brand, such as a short form or abbreviation (e.g. 'BA' for 'British Airways'). Every alias must identify this brand on its own. Never include a parent company, a sister brand or a generic term (e.g. not 'IAG', 'Iberia' or 'airline' for 'British Airways'). Return an empty list if there are none.")
+    brand_aliases: List[str] = Field(description="Other names people commonly use for this exact brand, such as a short form or abbreviation (e.g. 'BA' for 'British Airways'). If the business name includes a country, legal or product suffix, always include the core brand name without it (e.g. 'Vodafone' for 'Vodafone UK'), unless what is left is an ordinary word or phrase (e.g. not 'Diabetes' for 'Diabetes UK'). Every alias must identify this brand on its own. Never include a parent company, a sister brand or a generic term (e.g. not 'IAG', 'Iberia' or 'airline' for 'British Airways'). Return an empty list if there are none.")
     parent_company: Optional[str] = Field(default=None, description="The company that owns this brand, if it is a different entity from the brand itself (e.g. 'IAG' for 'British Airways'). Otherwise null.")
     description: str = Field(description="A 2-3 sentence summary of what the business does, their target market, and value proposition.")
     competitors: List[str] = Field(description="Identify 3-5 key competitors in their space based on the scraped content.")
