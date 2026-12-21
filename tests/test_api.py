@@ -55,6 +55,16 @@ def test_generate_report_returns_pdf(monkeypatch, tmp_path):
     assert not pdf_path.exists()
 
 
+def test_generate_report_always_runs_with_web_search_off(monkeypatch):
+    ainvoke = AsyncMock(return_value={"pdf_path": "", "errors": []})
+    monkeypatch.setattr(main.graph_app, "ainvoke", ainvoke)
+
+    # The API has no such setting, so asking for it changes nothing
+    client.post("/generate_report?web_search=true", json={"url": "https://example.com", "web_search": True})
+
+    assert ainvoke.call_args.args[0]["web_search"] is False
+
+
 def test_generate_report_returns_422_when_no_pdf_produced(monkeypatch):
     monkeypatch.setattr(
         main.graph_app,

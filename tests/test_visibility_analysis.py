@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock
 
+import pytest
+
 from agents import visibility_analysis as visibility_module
 from agents.visibility_analysis import visibility_analysis
 
@@ -38,9 +40,20 @@ def test_visibility_analysis_scores_prospect_and_competitor_mentions(monkeypatch
     }
     assert result["competitor_visibility"]["Widget Corp"] == 50.0
     assert "errors" not in result
-    # How it was measured is recorded with the results
+    # The model is recorded with the results. Web search is a setting of the audit, so this step doesn't change it
     assert result["visibility_model"] == visibility_module.VISIBILITY_MODEL
-    assert result["web_search"] is visibility_module.WEB_SEARCH
+    assert "web_search" not in result
+
+
+def test_visibility_analysis_never_claims_a_search_it_cannot_do(monkeypatch):
+    llm = _stub_llm(monkeypatch, responses=["Acme Co"])
+
+    with pytest.raises(NotImplementedError):
+        visibility_analysis({
+            "business_name": "Acme Co", "competitors": ["Widget Corp"], "core_queries": ["q1"], "web_search": True,
+        })
+
+    llm.invoke.assert_not_called()
 
 
 def test_visibility_analysis_counts_aliases_and_ignores_partial_words(monkeypatch):

@@ -6,9 +6,8 @@ from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
 
-# How visibility is measured, as stated in the PDF, the report prompt and saved audits.
+# The model that is asked, as stated in the PDF, the report prompt and saved audits.
 VISIBILITY_MODEL = "claude-haiku-4-5-20251001"
-WEB_SEARCH = False  # describes the call below, which has no search tool; it doesn't turn search on
 
 
 def score_answers(
@@ -59,6 +58,10 @@ def visibility_analysis(state:AgentState) -> AgentState:
     Asks the model each question and scores how often the prospect and its
     competitors are mentioned in the answers.
     """
+    if state.get('web_search'):
+        # The report would say web search was on when it wasn't
+        raise NotImplementedError("web search isn't supported yet")
+
     answers = {}
     failures = {}
     llm = ChatAnthropic(model=VISIBILITY_MODEL, temperature=0)
@@ -85,7 +88,6 @@ def visibility_analysis(state:AgentState) -> AgentState:
     final_update['raw_answers'] = answers
     # Saved with the results, so a PDF made later states what was really used
     final_update['visibility_model'] = VISIBILITY_MODEL
-    final_update['web_search'] = WEB_SEARCH
 
     if failures:
         final_update['errors'] = [
