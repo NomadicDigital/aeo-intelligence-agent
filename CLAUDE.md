@@ -48,4 +48,3 @@ Run from the repo root, with the virtualenv active.
 The code breaks these rules today. Delete each line when its gap is fixed.
 
 - **Rule 4:** `generate_report()` in `main.py` returns the PDF straight to the caller, with no approval step.
-- **Rule 7:** `test_report.pdf` in the repo root is a real business's report, and it is committed.
