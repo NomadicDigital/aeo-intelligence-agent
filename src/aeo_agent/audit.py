@@ -3,7 +3,7 @@ Runs audits from the command line and saves each one, so audits can be compared,
 re-scored and approved. A PDF is only created once a person approves the draft.
 The API doesn't save anything.
 
-    python src/aeo_agent/audit.py run URL [--questions FILE] [--web-search [--country GB]]
+    python src/aeo_agent/audit.py run URL [--questions FILE] [--competitors FILE] [--web-search [--country GB]]
     python src/aeo_agent/audit.py review outputs/FILE.json
     python src/aeo_agent/audit.py rescore outputs/FILE.json
 """
@@ -35,13 +35,13 @@ OUTPUTS_DIR = Path(__file__).parent.parent.parent / "outputs"
 # Scoring and saving
 # --------------------------------------------------
 
-def load_questions(path) -> List[str]:
-    """Reads one question per line, skipping blank lines and # comments."""
+def load_lines(path, kind: str) -> List[str]:
+    """Reads one question or competitor per line, skipping blank lines, # comments and repeats."""
     lines = [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines()]
-    questions = list(dict.fromkeys(line for line in lines if line and not line.startswith("#")))
-    if not questions:
-        raise ValueError(f"{path} contains no questions")
-    return questions
+    items = list(dict.fromkeys(line for line in lines if line and not line.startswith("#")))
+    if not items:
+        raise ValueError(f"{path} contains no {kind}")
+    return items
 
 
 def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
@@ -456,8 +456,14 @@ def review(path) -> int:
 # Commands
 # --------------------------------------------------
 
-def run(url: str, questions: List[str], web_search: bool = False, country: Optional[str] = None) -> int:
-    result = local_app.invoke(initial_state(url, questions, web_search, country))
+def run(
+    url: str,
+    questions: List[str],
+    web_search: bool = False,
+    country: Optional[str] = None,
+    competitors: Optional[List[str]] = None,
+) -> int:
+    result = local_app.invoke(initial_state(url, questions, web_search, country, competitors))
 
     if result["prospect_visibility"]:  # empty if research failed and no questions were asked
         audit = build_audit(result)
@@ -507,6 +513,7 @@ def main(argv=None) -> int:
     run_parser = commands.add_parser("run", help="audit a URL (calls paid APIs)")
     run_parser.add_argument("url", type=_url)
     run_parser.add_argument("--questions", help="file with one question per line, used instead of generated questions")
+    run_parser.add_argument("--competitors", help="file with one brand name per line, used instead of generated competitors")
     run_parser.add_argument(
         "--web-search", action="store_true", help="let the model search the web before it answers (costs more)",
     )
@@ -523,7 +530,9 @@ def main(argv=None) -> int:
         return review(args.file)
     if args.country and not args.web_search:
         parser.error("--country needs --web-search")
-    return run(args.url, load_questions(args.questions) if args.questions else [], args.web_search, args.country)
+    questions = load_lines(args.questions, "questions") if args.questions else []
+    competitors = load_lines(args.competitors, "competitors") if args.competitors else []
+    return run(args.url, questions, args.web_search, args.country, competitors)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ class AgentState(TypedDict):
     # Input
     input_url: str
     fixed_queries: List[str]  # used in place of the generated questions, if given
+    fixed_competitors: List[str]  # used in place of the generated competitors, if given
     email: str
     audit_date: str  # when the audit started, in ISO 8601 format
     web_search: bool  # whether the visibility questions are asked with web search on
@@ -52,11 +53,13 @@ def initial_state(
     fixed_queries: Optional[List[str]] = None,
     web_search: bool = False,
     country: Optional[str] = None,
+    fixed_competitors: Optional[List[str]] = None,
 ) -> AgentState:
     """The starting state for one audit, shared by the API and the local command."""
     return {
         "input_url": input_url,
         "fixed_queries": fixed_queries or [],
+        "fixed_competitors": fixed_competitors or [],
         "email": "",
         "audit_date": datetime.now().astimezone().isoformat(timespec="seconds"),
         "web_search": web_search,

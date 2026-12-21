@@ -181,7 +181,8 @@ src/aeo_agent/
 ├── state.py                    # Shared AgentState schema
 └── web_search.py               # Asks a question with web search on and records the searches
 questions/
-└── quickbooks_uk.txt           # Fixed questions for repeatable audits
+├── quickbooks_uk.txt           # Fixed questions for repeatable audits
+└── quickbooks_uk_competitors.txt  # Fixed competitors, by brand name
 tests/
 ├── test_api.py                 # FastAPI endpoint tests (mocked)
 ├── test_audit.py               # Local command + full pipeline tests (mocked)
@@ -242,8 +243,9 @@ curl -X POST http://localhost:8000/generate_report \
 # Audit a URL with a fixed set of questions (calls paid APIs)
 python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt
 
-# The same audit with web search on, localised to the UK (costs more)
-python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt --web-search --country GB
+# The same audit with fixed competitors and web search on, localised to the UK (costs more)
+python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt \
+  --competitors questions/quickbooks_uk_competitors.txt --web-search --country GB
 
 # Read the draft and its review, then type approve, edit or reject
 python src/aeo_agent/audit.py review outputs/<file>.json
@@ -252,7 +254,7 @@ python src/aeo_agent/audit.py review outputs/<file>.json
 python src/aeo_agent/audit.py rescore outputs/<file>.json
 ```
 
-`run` saves the questions, raw answers, failures, scores, draft and review as JSON in `outputs/`. It doesn't create a PDF. Without `--questions` it generates new questions each time, so use a fixed file to compare audits over time. The API never saves audits.
+`run` saves the questions, raw answers, failures, scores, draft and review as JSON in `outputs/`. It doesn't create a PDF. Without `--questions` it generates new questions each time, and without `--competitors` new competitors, so use fixed files to compare audits over time. List competitors by brand ("Sage", not "Sage 50"): a name only matches answers that contain all of it. The API never saves audits.
 
 `--web-search` allows up to three searches for each question, at $10 per 1,000 searches plus the tokens for the results. `--country` takes a two-letter ISO code (the United Kingdom is `GB`) and only works with `--web-search`. The audit file also saves each question's search queries, pages found, citations and error codes.
 

@@ -41,6 +41,7 @@ Run from the repo root, with the virtualenv active.
 | configure | `cp .env.example .env`, then fill in the keys |
 | run | `uvicorn main:app --reload --app-dir src/aeo_agent`; if `INTERNAL_API_KEY` is set, requests need an `X-API-Key` header |
 | local audit | `python src/aeo_agent/audit.py run URL --questions questions/quickbooks_uk.txt`; **calls live, paid APIs** |
+| fixed competitors | add `--competitors questions/quickbooks_uk_competitors.txt` to the local audit; one brand per line ("Sage", not "Sage 50") |
 | with web search | add `--web-search --country GB` to the local audit; up to three paid searches for each question |
 | approve | `python src/aeo_agent/audit.py review outputs/FILE.json`; needs a person at a terminal, and editing makes a paid call |
 | tests | `LANGSMITH_TRACING=false python -m pytest -q`; without the prefix, a `.env` with tracing on sends test runs to LangSmith |

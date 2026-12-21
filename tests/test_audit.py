@@ -183,6 +183,43 @@ def test_run_rejects_a_country_it_cannot_use_before_calling_anything(pipeline, c
     research_module.ChatAnthropic.assert_not_called()
 
 
+def test_run_uses_the_fixed_competitors_in_place_of_the_generated_ones(pipeline, tmp_path):
+    competitors = tmp_path / "competitors.txt"
+    competitors.write_text("# brands\n\nSage\nZoho\nSage\n")
+    pipeline.invoke.return_value = MagicMock(content="Try Sage Payroll or Zoho Invoice.")
+
+    assert audit.main(["run", URL, "--competitors", str(competitors)]) == 0
+
+    [saved] = _saved_audits()
+    assert saved["competitors"] == ["Sage", "Zoho"]
+    # A brand name counts whichever of its products the answer names
+    assert saved["scores"]["competitor_visibility"] == {"Sage": 100.0, "Zoho": 100.0}
+
+
+def test_run_uses_the_fixed_competitors_even_if_none_were_generated(pipeline, tmp_path):
+    research_module.ChatAnthropic.return_value.with_structured_output.return_value.invoke.return_value.competitors = []
+    competitors = tmp_path / "competitors.txt"
+    competitors.write_text("Sage\n")
+
+    assert audit.main(["run", URL, "--competitors", str(competitors)]) == 0
+
+
+def test_run_rejects_an_empty_competitors_file_before_calling_anything(pipeline, tmp_path):
+    empty = tmp_path / "competitors.txt"
+    empty.write_text("# only a comment\n")
+
+    with pytest.raises(ValueError, match="contains no competitors"):
+        audit.main(["run", URL, "--competitors", str(empty)])
+
+    research_module.ChatAnthropic.assert_not_called()
+
+
+def test_run_uses_the_generated_competitors_by_default(pipeline):
+    audit.main(["run", URL])
+
+    assert _saved_audits()[0]["competitors"] == ["Xero", "Sage"]
+
+
 def test_run_uses_the_generated_questions_by_default(pipeline):
     audit.main(["run", URL])
 
@@ -276,14 +313,20 @@ def test_load_questions_rejects_an_empty_file(tmp_path):
     empty.write_text("# only a comment\n")
 
     with pytest.raises(ValueError, match="no questions"):
-        audit.load_questions(empty)
+        audit.load_lines(empty, "questions")
 
 
 def test_quickbooks_uk_questions_are_non_branded():
-    questions = audit.load_questions(QUESTIONS_FILE)
+    questions = audit.load_lines(QUESTIONS_FILE, "questions")
 
     assert len(questions) == 8
     assert not any(name in " ".join(questions).lower() for name in ("quickbooks", "intuit"))
+
+
+def test_quickbooks_uk_competitors_are_brands_and_not_the_prospect():
+    competitors = audit.load_lines(QUESTIONS_FILE.with_name("quickbooks_uk_competitors.txt"), "competitors")
+
+    assert competitors == ["Xero", "Sage", "FreeAgent", "Wave", "Zoho", "FreshBooks"]
 
 
 # --------------------------------------------------

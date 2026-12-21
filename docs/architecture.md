@@ -62,6 +62,7 @@ class AgentState(TypedDict):
     # Input
     input_url: str
     fixed_queries: List[str]
+    fixed_competitors: List[str]
     email: str  # not used
     audit_date: str
     web_search: bool
