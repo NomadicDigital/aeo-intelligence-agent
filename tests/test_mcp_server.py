@@ -1,7 +1,10 @@
 import asyncio
 import json
+import shlex
 import sys
+import time
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from mcp import Client, StdioServerParameters
@@ -11,7 +14,7 @@ import mcp_server
 from audit_limits import audit_limits
 
 ROOT = Path(__file__).parent.parent
-READ_ONLY_TOOLS = {"list_audits", "get_audit", "compare_audits", "get_answer"}
+READ_ONLY_TOOLS = {"list_audits", "get_audit", "compare_audits", "get_answer", "get_audit_progress"}
 MODEL = "claude-test"
 SITE = "https://acme.test/uk/"
 
@@ -347,3 +350,164 @@ def test_compare_audits_refuses_when_there_is_nothing_to_compare(save):
 
     assert "same audit" in _error("compare_audits", first_audit_id="a", second_audit_id="a")
     assert "no answered questions in common" in _error("compare_audits", first_audit_id="a", second_audit_id="b")
+
+
+# --------------------------------------------------
+# start_audit and get_audit_progress
+# --------------------------------------------------
+
+# Stands in for audit.py, so no test can start a real audit. It prints its arguments,
+# then waits for the test to say what the audit printed.
+FAKE_AUDIT = """
+import json, sys, time
+from pathlib import Path
+print(json.dumps(sys.argv[1:]))
+output = Path(__file__).with_name("output")
+deadline = time.time() + 20
+while not output.exists() and time.time() < deadline:
+    time.sleep(0.01)
+print(output.read_text())
+output.unlink()
+"""
+
+
+@pytest.fixture(autouse=True)
+def fake_audit(monkeypatch, tmp_path):
+    """Replaces audit.py in every test here. Returns a function that ends the audit with the given output."""
+    script = tmp_path / "fake_audit.py"
+    script.write_text(FAKE_AUDIT)
+    monkeypatch.setattr(mcp_server, "AUDIT_SCRIPT", script)
+
+    def finish(job_id, output):
+        (tmp_path / "unfinished").write_text(output)
+        (tmp_path / "unfinished").rename(tmp_path / "output")
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            result = _call("get_audit_progress", job_id=job_id)
+            if result["progress"] != "running":
+                return result
+            time.sleep(0.02)
+        raise AssertionError("the fake audit didn't finish")
+    return finish
+
+
+@pytest.fixture
+def allowed(monkeypatch, save):
+    monkeypatch.setenv("AEO_ALLOW_PAID_AUDITS", "1")
+
+
+def _log(job_id):
+    return (audit.OUTPUTS_DIR / "jobs" / f"{job_id}.log").read_text()
+
+
+def test_start_audit_says_it_costs_money_and_is_not_read_only():
+    tool = _tools()["start_audit"]
+
+    assert "COSTS MONEY" in tool.description
+    assert tool.annotations.read_only_hint is False
+    assert tool.meta["anthropic/requiresUserInteraction"] is True
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "true"])
+def test_start_audit_is_off_unless_it_is_turned_on(monkeypatch, save, value):
+    monkeypatch.delenv("AEO_ALLOW_PAID_AUDITS", raising=False)
+    if value is not None:
+        monkeypatch.setenv("AEO_ALLOW_PAID_AUDITS", value)
+
+    assert "AEO_ALLOW_PAID_AUDITS=1" in _error("start_audit", url=SITE)
+    assert not (audit.OUTPUTS_DIR / "jobs").exists()
+
+
+def test_start_audit_runs_the_existing_command_in_the_background(allowed, fake_audit, monkeypatch):
+    started = _call(
+        "start_audit", url=SITE, web_search=True, country="gb",
+        questions_file="quickbooks_uk.txt", competitors_file="quickbooks_uk_competitors.txt",
+    )
+
+    assert started["progress"] == "running"
+    assert _call("get_audit_progress", job_id=started["job_id"]) == {
+        "job_id": started["job_id"], "progress": "running",
+    }
+    fake_audit(started["job_id"], "Error: stopped")
+
+    # audit.py accepts those arguments and reads them as they were meant
+    run = MagicMock(return_value=0)
+    monkeypatch.setattr(audit, "run", run)
+    assert audit.main(json.loads(_log(started["job_id"]).splitlines()[0])) == 0
+    url, questions, web_search, country, competitors = run.call_args.args
+    assert (url, web_search, country) == (SITE, True, "GB")
+    assert (len(questions), competitors[:2]) == (8, ["Xero", "Sage"])
+
+
+@pytest.mark.parametrize("arguments, problem", [
+    ({"url": "acme.test"}, "not a valid http(s) URL"),
+    ({"url": "file:///etc/passwd"}, "not a valid http(s) URL"),
+    ({"url": "--help"}, "not a valid http(s) URL"),
+    ({"country": "GB"}, "only works with web search on"),
+    ({"country": "UK", "web_search": True}, "the United Kingdom is GB"),
+    ({"questions_file": "missing.txt"}, "The files are: quickbooks_uk.txt"),
+    ({"questions_file": "../.env"}, "no questions file"),
+    ({"competitors_file": str(ROOT / "questions" / "quickbooks_uk.txt")}, "no competitors file"),
+])
+def test_start_audit_refuses_bad_arguments_before_starting_anything(allowed, arguments, problem):
+    assert problem in _error("start_audit", **{"url": SITE, **arguments})
+    assert not (audit.OUTPUTS_DIR / "jobs").exists()
+
+
+def test_start_audit_refuses_an_empty_file(allowed, monkeypatch, tmp_path):
+    (tmp_path / "empty.txt").write_text("# only a comment")
+    monkeypatch.setattr(mcp_server, "QUESTIONS_DIR", tmp_path)
+
+    assert "contains no questions" in _error("start_audit", url=SITE, questions_file="empty.txt")
+
+
+def test_only_one_audit_runs_at_a_time(allowed, fake_audit):
+    first = _call("start_audit", url=SITE)["job_id"]
+
+    assert f"already running (job {first})" in _error("start_audit", url=SITE)
+
+    fake_audit(first, "Error: stopped")
+    second = _call("start_audit", url=SITE)["job_id"]
+    assert _call("get_audit_progress", job_id=first)["progress"] == "failed"  # not confused with the running one
+    fake_audit(second, "Error: stopped")
+
+
+def test_a_finished_audit_is_still_pending_and_gives_the_review_command(allowed, save, fake_audit):
+    save("Acme 1", _audit())
+    path = audit.OUTPUTS_DIR / "Acme 1.json"
+    job_id = _call("start_audit", url=SITE)["job_id"]
+
+    result = fake_audit(job_id, f"Acme\nAudit saved to: {path}\nError: llms.txt timed out")
+
+    assert (result["progress"], result["audit_id"], result["status"]) == ("finished", "Acme 1", "pending")
+    assert shlex.split(result["review_command"]) == [
+        sys.executable, str(mcp_server.AUDIT_SCRIPT), "review", str(path),
+    ]
+    assert result["errors"] == ["llms.txt timed out"]
+    assert (result["model"], result["questions_answered"]) == (MODEL, "2 of 3")
+
+
+def test_a_finished_audit_without_a_draft_has_nothing_to_review(allowed, save, fake_audit):
+    save("a", _audit(status="no draft", draft=None))
+    job_id = _call("start_audit", url=SITE)["job_id"]
+
+    result = fake_audit(job_id, f"Audit saved to: {audit.OUTPUTS_DIR / 'a.json'}\nError: overloaded")
+
+    assert (result["status"], result["errors"]) == ("no draft", ["overloaded"])
+    assert "review_command" not in result
+
+
+@pytest.mark.parametrize("output, reason", [
+    ("Error: Scrape failed\nError: bad key secret-key-123", "Scrape failed; bad key [hidden]"),
+    ("Traceback (most recent call last):\n  File ...\nValueError: secret-key-123", "ValueError: [hidden]"),
+])
+def test_a_failed_audit_gives_the_reason_without_any_keys(allowed, fake_audit, monkeypatch, output, reason):
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "secret-key-123")
+    job_id = _call("start_audit", url=SITE)["job_id"]
+
+    assert fake_audit(job_id, output) == {"job_id": job_id, "progress": "failed", "reason": reason}
+
+
+@pytest.mark.parametrize("job_id", ["missing", "../../secret"])
+def test_progress_only_accepts_a_job_id(save, job_id):
+    assert "no job with the ID" in _error("get_audit_progress", job_id=job_id)
