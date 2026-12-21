@@ -71,6 +71,16 @@ def report(state:AgentState) -> AgentState:
     if not all(state.get(field) for field in research_fields):
         return {"errors": ["Report skipped: research did not return the business details."]}
 
+    # Every visibility question failed, so there is no visibility to report. A PDF
+    # here would show 0% for a brand that was never measured.
+    visibility = state.get('prospect_visibility', {})
+    failed_queries = visibility.get('failed_queries', {})
+    if failed_queries and visibility.get('total_prospect_score') is None:
+        return {"errors": [
+            f"Report skipped: all {len(failed_queries)} visibility questions failed, "
+            "so visibility could not be measured."
+        ]}
+
     # Step 1: Generate initial score
     initial_score = generate_initial_score(
         state.get('llms_txt', {}).get('exists', False),
@@ -103,7 +113,9 @@ def report(state:AgentState) -> AgentState:
         **LLMs-full.txt:** Exists: {state['llms_full_txt'].get('exists')}
         **Schema:** Exists: {state['schema'].get('exists')} | Types found: {state['schema'].get('schema_type', [])}
 
-        **Prospect's visibility:** {state['prospect_visibility']}
+        **Prospect's visibility:** {visibility.get('total_prospect_score')}% of answered questions
+        **Mentioned in each answer (1 = yes, 0 = no):** {visibility.get('query_breakdown', {})}
+        **Questions that failed and are excluded from every percentage:** {len(failed_queries)}
         **Competitor visibility:** {state['competitor_visibility']}
 
         **Calculated Initial Score:** {initial_score}/10

@@ -227,7 +227,7 @@
     <div>
       <div class="vis__head">
         <span class="eyebrow">AI VISIBILITY</span>
-        <span class="vis__count">{{ query_count }} BENCHMARK QUERIES</span>
+        <span class="vis__count">{% if failed_count %}{{ query_count }} QUERIES SCORED · {{ failed_count }} FAILED{% else %}{{ query_count }} BENCHMARK QUERIES{% endif %}</span>
       </div>
 
       <div class="bar bar--self">

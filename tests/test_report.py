@@ -142,3 +142,20 @@ def test_report_skips_llm_and_pdf_when_research_failed(monkeypatch):
     generate_pdf.assert_not_called()
     assert "pdf_path" not in result
     assert "research did not return" in result["errors"][0]
+
+
+def test_report_skips_llm_and_pdf_when_every_question_failed(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
+    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
+
+    result = report(_base_state(prospect_visibility={
+        "total_prospect_score": None,
+        "query_breakdown": {},
+        "failed_queries": {"best widget maker": "rate limited"},
+    }))
+
+    structured_llm.invoke.assert_not_called()
+    generate_pdf.assert_not_called()
+    assert "pdf_path" not in result
+    assert "all 1 visibility questions failed" in result["errors"][0]

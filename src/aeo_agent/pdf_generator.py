@@ -38,6 +38,7 @@ def generate_pdf(
 
     prospect_score = round(prospect_visibility.get("total_prospect_score", 0))
     query_count = len(prospect_visibility.get("query_breakdown", {}))
+    failed_count = len(prospect_visibility.get("failed_queries", {}))
 
     sorted_competitors = sorted(competitor_visibility.items(), key=lambda item: item[1], reverse=True)
     competitor_bars = [
@@ -70,6 +71,7 @@ def generate_pdf(
         schema=schema,
         prospect_score=prospect_score,
         query_count=query_count,
+        failed_count=failed_count,
         competitor_bars=competitor_bars,
         generated_date=datetime.now().strftime("%d %B %Y"),
     )
