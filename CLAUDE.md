@@ -18,12 +18,18 @@ audit.py run                   same steps up to report, then no PDF
   └─ reviewer                  checks each claim in the draft against the evidence       (Sonnet 5)
        └─ outputs/*.json       saved as pending
             └─ audit.py review   a person approves, edits or rejects; only approval runs render_pdf
+
+mcp_server.py                  local MCP server: Claude reads, compares and starts audits (never approves them)
 ```
 
 Code is in `src/aeo_agent/`. Each node is `agents/<name>.py`; `graph.py` wires
 them and `state.py` defines the state they share. The two middle nodes run in
 parallel. If research fails, both are skipped and the API returns 422, no PDF.
 `audit_limits.py` lists what the audit didn't measure, for both report and reviewer.
+
+`mcp_server.py` reads `outputs/` and scores with `audit.py`. Its stdout carries messages to Claude,
+so nothing in it may print. `start_audit` runs `audit.py run` in the background, one at a time, and
+logs to `outputs/jobs/`. It must never get a tool that approves, edits, rejects or creates a PDF.
 
 Local audits can turn on web search with `--web-search`. The API never does.
 - **Off:** measures what the model says from its training data.
@@ -45,6 +51,7 @@ Run from the repo root, with the virtualenv active.
 | fixed competitors | add `--competitors questions/quickbooks_uk_competitors.txt` to the local audit; one brand per line ("Sage", not "Sage 50") |
 | with web search | add `--web-search --country GB` to the local audit; up to three paid searches for each question |
 | approve | `python src/aeo_agent/audit.py review outputs/FILE.json`; needs a person at a terminal, and editing makes a paid call |
+| MCP server | Claude Code starts it from `.mcp.json`; check it with `/mcp`. `start_audit` **calls live, paid APIs** and is off unless `AEO_ALLOW_PAID_AUDITS=1` is in `.env` |
 | tests | `LANGSMITH_TRACING=false python -m pytest -q`; without the prefix, a `.env` with tracing on sends test runs to LangSmith |
 | smoke test | `python -m pytest tests/test_pipeline_smoke.py -v -s`; **calls live, paid APIs** (Firecrawl, Anthropic), so the normal test run skips it |
 

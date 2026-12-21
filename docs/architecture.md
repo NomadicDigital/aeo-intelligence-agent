@@ -334,7 +334,43 @@ The pause is a saved file, not a LangGraph checkpointer: the graph has already f
 
 ---
 
-## 8. Architectural Benefits
+## 8. MCP Server (local only)
+
+`mcp_server.py` gives Claude access to the saved audits. It is a layer on top of `audit.py`: it isn't part of the graph and the API doesn't use it.
+
+```text
+Claude Code or desktop app
+  └─ starts mcp_server.py as a local process, and exchanges messages over stdin and stdout
+       ├─ list_audits, get_audit, compare_audits, get_answer ──▶ read outputs/*.json, scored by audit.py
+       └─ start_audit ──▶ a separate `audit.py run` process ──▶ outputs/jobs/<job ID>.log
+            └─ get_audit_progress ──▶ reads that log ──▶ gives the person the `audit.py review` command
+```
+
+**Reading**
+
+* Tools return data and never print: stdout carries the messages to Claude, so a stray print could break the connection.
+* A tool takes an audit ID, which must match a file directly inside `outputs/`. It can't open any other path.
+* A question that failed, or that wasn't measured, is `null`, never "no".
+* A draft that isn't approved is labelled as not approved.
+
+**Comparing**
+
+* Both audits are cut down to the questions answered in both and the competitor names in both, then scored by `score_audit()` with the same rounding. The saved files don't change.
+* The saved scores are shown too. They can differ: an audit saved as 10/10 before scores had a decimal place may really be 9.5.
+
+**Starting an audit**
+
+* It is off unless `AEO_ALLOW_PAID_AUDITS=1` is in the environment or `.env`. The code checks this, so it doesn't depend on Claude.
+* The tool isn't marked read-only, and is marked as needing a person's answer, so Claude Code asks every time.
+* The command is a list of arguments, never a line for a shell to read. The URL, country and file names are checked first.
+* The audit's process holds a file lock, `outputs/jobs/running.lock`, until it ends. The operating system frees it even after a crash. This works across several Claude apps, each of which starts its own server.
+* The log is the only record of a job, so progress still works after the server restarts. API keys are removed from any reason or error shown.
+
+**Not a tool: approving, editing, rejecting and creating a PDF.** Approval means a person has read the draft. `audit.py review` needs an interactive terminal for that reason, and a tool would go around it.
+
+---
+
+## 9. Architectural Benefits
 
 ### Scalability
 

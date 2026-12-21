@@ -73,6 +73,7 @@ START
 | PDF generation | WeasyPrint + Jinja2 |
 | API | FastAPI + Pydantic |
 | Auth | X-API-Key header, CORS allowlist |
+| Claude integration | MCP server over stdio, with the official [Python SDK](https://py.sdk.modelcontextprotocol.io/) (local only) |
 | Containerisation | Docker (python:3.14-slim) |
 | Deployment | Google Cloud Run (scale-to-zero) |
 | CI/CD | Google Cloud Build (push-to-main trigger: test → build → deploy) |
@@ -153,6 +154,8 @@ With web search on:
 
 **A saved file over a LangGraph checkpointer** — A local audit waits for approval as a JSON file, which survives a restart, can be read by a person and needs no database. The pipeline has already finished by then, so there is no paused graph to resume.
 
+**MCP over more commands** — `audit.py` is best for running and approving an audit. Questions about the results are open-ended, and each new one would need another command or flag. With MCP, Claude picks the tool and explains the result, and the same server works in Claude Code and the desktop app. The tradeoff is that a model is now choosing what to call, so the limits are enforced in code, not left to its judgement.
+
 **Cloud Build over GitHub Actions** — Native GCP auth eliminates the credential bootstrapping problem entirely. The cost is vendor lock-in on the CI side, which is acceptable here since the entire stack is already GCP.
 
 **Netlify Function proxy over public API** — Exposing the Cloud Run URL directly in frontend JavaScript would expose the internal API key. A thin server-side function adds one network hop but keeps secrets off the client permanently.
@@ -178,6 +181,7 @@ src/aeo_agent/
 ├── citations.py                # Which websites the answers cite, and whether search found the prospect's
 ├── graph.py                    # LangGraph pipeline definition
 ├── main.py                     # FastAPI entry point, auth, CORS
+├── mcp_server.py               # Lets Claude read, compare and start audits (local only)
 ├── pdf_generator.py            # WeasyPrint rendering
 ├── state.py                    # Shared AgentState schema
 └── web_search.py               # Asks a question with web search on and records the searches
@@ -190,6 +194,7 @@ tests/
 ├── test_brand_matching.py      # Brand and alias matching tests
 ├── test_citations.py           # Citation matching and counting tests
 ├── test_graph.py               # Graph topology tests
+├── test_mcp_server.py          # MCP tools through an in-memory client, and the real server started once
 ├── test_pdf_generator.py       # PDF template tests
 ├── test_render_pdf.py          # PDF node unit tests
 ├── test_report.py              # Scoring and report agent unit tests
@@ -201,6 +206,7 @@ tests/
 ├── web_search_responses.py     # Builds responses for the web search tests
 ├── fixtures/                   # A real web search response, without its encrypted content
 └── test_pipeline_smoke.py      # Full end-to-end smoke test (excluded from CI)
+.mcp.json                       # Tells Claude Code how to start the MCP server
 Dockerfile                      # python:3.14-slim + pango
 cloudbuild.yaml                 # Test → build → push → Cloud Run deploy
 ```
@@ -212,7 +218,7 @@ cloudbuild.yaml                 # Test → build → push → Cloud Run deploy
 **1. Install dependencies**
 
 ```bash
-pip install -r requirements-dev.txt   # app dependencies + pytest
+pip install -r requirements-dev.txt   # app dependencies, pytest and the MCP SDK
 brew install pango          # macOS only — required by WeasyPrint
 ```
 
@@ -268,6 +274,69 @@ python src/aeo_agent/audit.py rescore outputs/<file>.json
 The decision, time, reason, original draft and final draft are saved in the audit file. A decided audit can't be decided again. If the scoring code has changed since the draft was written, the audit can only be rejected.
 
 The reviewer is a model and can miss things. It also can't check its own inputs, such as the brand names and competitors, so `review` lists those for you to check. It also shows any draft text the reviewer didn't quote, under "NOT CHECKED BY THE REVIEWER".
+
+---
+
+## Using It From Claude
+
+An [MCP](https://modelcontextprotocol.io) server lets Claude use the saved audits in a conversation: "Compare my last two QuickBooks audits" or "Which question stopped mentioning us, and what did the answer say?" It runs on your machine and reads the files in `outputs/`. The live API doesn't use it.
+
+| Tool | What it does | Costs money? |
+|---|---|---|
+| `list_audits` | Lists each audit's ID, business, date, status, score and whether web search was on | No |
+| `get_audit` | Scores, results for each question, competitors, most-cited domains, technical checks and the draft | No |
+| `compare_audits` | What changed between two audits, by question and competitor | No |
+| `get_answer` | One question's full answer, searches, pages found and citations | No |
+| `start_audit` | Starts `audit.py run` in the background and returns a job ID | **Yes**, so it is off by default |
+| `get_audit_progress` | Says whether that audit is running, finished or failed | No |
+
+Every audit result says which model was asked, whether web search was on, how many questions were answered and what the audit can't show.
+
+`compare_audits` only compares questions answered in both audits and competitor names in both. It re-scores both with the same code and rounding, and warns if the model, web search, country, questions, brand names or competitors differ. One run of each can't prove a trend, and it says so.
+
+### Set it up
+
+Install the dependencies as in step 1 above, into a virtualenv at `.venv`.
+
+**Claude Code in VS Code**
+
+1. Open this folder and start a new conversation. `.mcp.json` already describes the server.
+2. Approve the `aeo-audits` server when asked.
+3. Type `/mcp` and check that `aeo-audits` shows as connected.
+
+**Claude Code in a terminal:** run `claude` in this folder, approve the server when asked, then check it with `/mcp`.
+
+**Claude desktop app**
+
+1. Open Settings → Developer → Edit Config, which opens `claude_desktop_config.json`.
+2. Add this, with the full path to your copy of the repo in both places. The app doesn't start in this folder, so relative paths fail.
+
+   ```json
+   {
+     "mcpServers": {
+       "aeo-audits": {
+         "command": "/full/path/to/aeo-intelligence-agent/.venv/bin/python",
+         "args": ["/full/path/to/aeo-intelligence-agent/src/aeo_agent/mcp_server.py"]
+       }
+     }
+   }
+   ```
+
+3. Quit the app completely and open it again.
+
+Neither config needs an API key. The server reads `.env` itself.
+
+### Starting audits
+
+To turn on `start_audit`, add `AEO_ALLOW_PAID_AUDITS=1` to `.env` and reconnect the server. Claude Code then asks you before every audit, even in auto mode. Question and competitor files must already be in `questions/`.
+
+One audit runs at a time, and it carries on if you close Claude. Its output goes to `outputs/jobs/<job ID>.log`. There is no tool to cancel one. The limit doesn't cover audits you start yourself in a terminal.
+
+### What it can't do
+
+It can't approve, edit or reject an audit, or create a PDF. A finished audit is still pending, and Claude gives you the `review` command to run yourself. Approval is there so that a person reads the report before a client does. If it were a tool, one "yes, go ahead" in a chat could stand in for reading it.
+
+It also only opens files that `list_audits` lists: tools take an ID, never a path. Saved answers and page titles come from the web, so the tool descriptions tell Claude to treat them as data, not instructions. That lowers the risk of a page misleading Claude but can't remove it, which is another reason the paid tool asks first and approval isn't a tool.
 
 ---
 
