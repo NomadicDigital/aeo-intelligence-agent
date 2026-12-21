@@ -3,7 +3,6 @@ import logging
 from typing import List
 from pydantic import BaseModel, Field
 from langchain_anthropic import ChatAnthropic
-from pdf_generator import generate_pdf
 from agents.technical_audit import AI_CRAWLERS
 from agents.visibility_analysis import VISIBILITY_MODEL, WEB_SEARCH
 
@@ -129,19 +128,17 @@ def invoke_structured_report_with_retry(structured_llm, messages, max_attempts=M
 
 def report(state:AgentState) -> AgentState:
     """
-    Main report node of the Agentic model. It takes the inputs from the other 3 nodes, generating an overall report
-    to be used to support AEO lead generation
+    Main report node of the Agentic model. It takes the inputs from the other 3 nodes, calculates the score and
+    writes the report's text. It doesn't create the PDF, so the text can be checked first.
     """
-    
-    errors = []
 
     # Step 0: Research failed, so there is nothing to report on. Return without a
-    # PDF so the API responds with a 422 rather than an empty report.
+    # draft so the API responds with a 422 rather than an empty report.
     research_fields = ('business_name', 'description', 'competitors', 'core_queries')
     if not all(state.get(field) for field in research_fields):
         return {"errors": ["Report skipped: research did not return the business details."]}
 
-    # Every visibility question failed, so there is no visibility to report. A PDF
+    # Every visibility question failed, so there is no visibility to report. A report
     # here would show 0% for a brand that was never measured.
     visibility = state.get('prospect_visibility', {})
     failed_queries = visibility.get('failed_queries', {})
@@ -162,6 +159,7 @@ def report(state:AgentState) -> AgentState:
     )
     overall_score = calculate_score(*score_inputs)
 
+    # Step 2: Write the text
     try:
         llm = ChatAnthropic(model="claude-sonnet-5", max_tokens=4000)
         # json_schema makes the API enforce the format. With the default, tool calling,
@@ -184,49 +182,15 @@ def report(state:AgentState) -> AgentState:
             {"role": "user", "content": user_prompt}
         ])
 
-        logger.info("Report extraction successful: overall_score=%s", overall_score)
-        logger.debug(
-            "Report fields: key_improvements=%s high_level_summary=%s visibility_insight=%s quick_win=%s",
-            extraction.key_improvements,
-            extraction.high_level_summary,
-            extraction.visibility_insight,
-            extraction.quick_win,
-        )
-
-        result = {
-            "overall_score": overall_score,
+        draft = {
             "high_level_summary": extraction.high_level_summary,
-            "key_improvements": extraction.key_improvements,
+            "key_improvements": [item.model_dump() for item in extraction.key_improvements],
             "visibility_insight": extraction.visibility_insight,
             "quick_win": extraction.quick_win,
         }
-
-        try:
-            pdf_path = generate_pdf(
-                business_name=state["business_name"],
-                input_url=state["input_url"],
-                overall_score=overall_score,
-                high_level_summary=extraction.high_level_summary,
-                key_improvements=extraction.key_improvements,
-                visibility_insight=extraction.visibility_insight,
-                quick_win=extraction.quick_win,
-                robots_txt=state.get("robots_txt", {}),
-                llms_txt=state.get("llms_txt", {}),
-                llms_full_txt=state.get("llms_full_txt", {}),
-                schema=state.get("schema", {}),
-                prospect_visibility=state.get("prospect_visibility", {}),
-                competitor_visibility=state.get("competitor_visibility", {}),
-                visibility_model=VISIBILITY_MODEL,
-                web_search=WEB_SEARCH,
-            )
-            logger.info("PDF saved to: %s", pdf_path)
-            result["pdf_path"] = pdf_path
-        except Exception as e:
-            logger.error("PDF generation failed: %s", e)
-            result["errors"] = [f"PDF generation failed: {str(e)}"]
-
-        return result
-        
+        logger.info("Report extraction successful: overall_score=%s", overall_score)
+        logger.debug("Draft: %s", draft)
+        return {"overall_score": overall_score, "draft": draft}
 
     except Exception as e:
         error_msg = f"Report LLM response failed: {str(e)}"

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import audit
 import main as api
+from agents import render_pdf as render_pdf_module
 from agents import report as report_module
 from agents import research as research_module
 from agents import technical_audit as technical_module
@@ -49,7 +50,7 @@ def pipeline(monkeypatch, tmp_path):
 
     pdf_path = tmp_path / "report.pdf"
     pdf_path.write_bytes(b"%PDF-1.4")
-    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(return_value=str(pdf_path)))
+    monkeypatch.setattr(render_pdf_module, "generate_pdf", MagicMock(return_value=str(pdf_path)))
     monkeypatch.setattr(audit, "OUTPUTS_DIR", tmp_path / "outputs")
     monkeypatch.setattr(api, "API_KEY", None)
 
@@ -101,7 +102,7 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
         },
     }
     # The PDF shows the same score as the saved audit
-    assert report_module.generate_pdf.call_args.kwargs["overall_score"] == 8
+    assert render_pdf_module.generate_pdf.call_args.kwargs["overall_score"] == 8
 
 
 def test_run_uses_the_generated_questions_by_default(pipeline):
@@ -170,6 +171,25 @@ def test_api_returns_422_when_every_question_fails(pipeline):
 
     assert response.status_code == 422
     assert "visibility could not be measured" in response.json()["detail"]
+
+
+def test_api_returns_422_when_the_draft_cannot_be_written(pipeline):
+    structured_llm = report_module.ChatAnthropic.return_value.with_structured_output.return_value
+    structured_llm.invoke.side_effect = RuntimeError("overloaded")
+
+    response = TestClient(api.app).post("/generate_report", json={"url": URL})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Report LLM response failed: overloaded"
+
+
+def test_api_returns_422_when_the_pdf_cannot_be_created(pipeline):
+    render_pdf_module.generate_pdf.side_effect = RuntimeError("weasyprint failed")
+
+    response = TestClient(api.app).post("/generate_report", json={"url": URL})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "PDF generation failed: weasyprint failed"
 
 
 def test_load_questions_rejects_an_empty_file(tmp_path):

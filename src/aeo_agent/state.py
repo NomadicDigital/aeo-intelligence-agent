@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import TypedDict, List, Dict, Any, Annotated, Optional
 import operator
 
@@ -6,6 +7,7 @@ class AgentState(TypedDict):
     input_url: str
     fixed_queries: List[str]  # used in place of the generated questions, if given
     email: str
+    audit_date: str  # when the audit started, in ISO 8601 format
 
     # System
     errors: Annotated[List[str], operator.add]
@@ -28,13 +30,14 @@ class AgentState(TypedDict):
     prospect_visibility: Dict[str, Any]
     competitor_visibility: Dict[str, int]
     raw_answers: Dict[str, str]
+    visibility_model: str
+    web_search: Optional[bool]
 
     # Report Agent
     overall_score: int
-    high_level_summary: str
-    key_improvements: List[Dict[str, str]]
-    visibility_insight: str
-    quick_win: str
+    draft: Optional[Dict[str, Any]]  # the report's text, or None if it wasn't written
+
+    # PDF
     pdf_path: str
 
 
@@ -44,6 +47,7 @@ def initial_state(input_url: str, fixed_queries: Optional[List[str]] = None) -> 
         "input_url": input_url,
         "fixed_queries": fixed_queries or [],
         "email": "",
+        "audit_date": datetime.now().astimezone().isoformat(timespec="seconds"),
         "errors": [],
         "business_name": "",
         "brand_aliases": [],
@@ -57,11 +61,10 @@ def initial_state(input_url: str, fixed_queries: Optional[List[str]] = None) -> 
         "prospect_visibility": {},
         "competitor_visibility": {},
         "raw_answers": {},
+        "visibility_model": "",
+        "web_search": None,
         "raw_html": None,
-        "key_improvements": [],
-        "visibility_insight": "",
-        "quick_win": "",
         "overall_score": 0,
-        "high_level_summary": "",
+        "draft": None,
         "pdf_path": "",
     }

@@ -14,7 +14,8 @@ def render(monkeypatch, tmp_path):
     monkeypatch.setattr(pdf_generator, "HTML", html)
     monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
 
-    def _render(prospect_visibility, business_name="Acme Co", input_url="https://example.com", web_search=False):
+    def _render(prospect_visibility, business_name="Acme Co", input_url="https://example.com", web_search=False,
+                audit_date="2026-12-21T11:27:51+00:00"):
         pdf_generator.generate_pdf(
             business_name=business_name,
             input_url=input_url,
@@ -31,6 +32,7 @@ def render(monkeypatch, tmp_path):
             competitor_visibility={"Widget Corp": 50.0},
             visibility_model="model-x",
             web_search=web_search,
+            audit_date=audit_date,
         )
         return html.call_args.kwargs["string"]
 
@@ -73,6 +75,15 @@ def test_pdf_states_the_model_and_web_search_status(render, web_search, expected
     )
 
     assert f"Model: model-x · Web search: {expected}" in html
+
+
+def test_pdf_shows_the_audit_date_not_the_date_it_was_created(render):
+    html = render(
+        {"total_prospect_score": 50.0, "query_breakdown": {"q1": 1}, "failed_queries": {}},
+        audit_date="2020-02-01T23:30:00+00:00",
+    )
+
+    assert "<dt>AUDITED</dt><dd class=\"muted\">01 February 2020</dd>" in html
 
 
 @pytest.mark.parametrize("business_name, input_url", [

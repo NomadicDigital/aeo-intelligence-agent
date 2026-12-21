@@ -6,6 +6,7 @@ from agents.research import research
 from agents.technical_audit import technical_audit
 from agents.visibility_analysis import visibility_analysis
 from agents.report import report
+from agents.render_pdf import render_pdf
 
 # --------------------------------------------------
 # Stage 2: Research Validation
@@ -28,11 +29,17 @@ def route_after_research(state:AgentState) -> List[str]:
         return ["technical_audit", "visibility_analysis"]
 
 
+def route_after_report(state:AgentState) -> str:
+    """Only creates a PDF if there is a draft to put in it."""
+    return "render_pdf" if state.get("draft") else END
+
+
 def build_graph(
     research_node=research,
     technical_audit_node=technical_audit,
     visibility_analysis_node=visibility_analysis,
     report_node=report,
+    render_pdf_node=render_pdf,
 ):
     """
     Wires up and compiles the pipeline. The node functions are parameters so
@@ -48,6 +55,7 @@ def build_graph(
     graph.add_node('technical_audit', technical_audit_node)
     graph.add_node('visibility_analysis', visibility_analysis_node)
     graph.add_node('report', report_node)
+    graph.add_node('render_pdf', render_pdf_node)
 
     # --------------------------------------------------
     # Stage 1: Entry Point
@@ -78,10 +86,11 @@ def build_graph(
     graph.add_edge(["technical_audit", "visibility_analysis"], "report")
 
     # --------------------------------------------------
-    # Stage 5: End
+    # Stage 5: PDF
     # --------------------------------------------------
 
-    graph.add_edge("report", END)
+    graph.add_conditional_edges("report", route_after_report, ["render_pdf", END])
+    graph.add_edge("render_pdf", END)
     return graph.compile()
 
 
