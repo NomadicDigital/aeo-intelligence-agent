@@ -64,6 +64,8 @@ class AgentState(TypedDict):
     fixed_queries: List[str]
     email: str  # not used
     audit_date: str
+    web_search: bool
+    country: Optional[str]
 
     # System State
     errors: Annotated[List[str], operator.add]
@@ -86,8 +88,9 @@ class AgentState(TypedDict):
     prospect_visibility: Dict[str, Any]
     competitor_visibility: Dict[str, int]
     raw_answers: Dict[str, str]
+    web_searches: Dict[str, Dict[str, Any]]
+    citations: Optional[Dict[str, Any]]
     visibility_model: str
-    web_search: Optional[bool]
 
     # Report
     overall_score: int
@@ -110,10 +113,12 @@ Each node is responsible for updating a distinct portion of the shared state.
 | ------------------- | ----------------------------------------------------------------------------------------------------- |
 | Research            | `business_name`, `brand_aliases`, `description`, `competitors`, `core_queries`, `raw_html`            |
 | Technical Audit     | `llms_txt`, `llms_full_txt`, `robots_txt`, `schema`                                                   |
-| Visibility Analysis | `prospect_visibility`, `competitor_visibility`, `raw_answers`, `visibility_model`, `web_search`       |
+| Visibility Analysis | `prospect_visibility`, `competitor_visibility`, `raw_answers`, `visibility_model`, `web_searches`, `citations` |
 | Report              | `overall_score`, `draft`                                                                              |
 | Reviewer            | `review`                                                                                              |
 | PDF                 | `pdf_path`                                                                                            |
+
+The input fields are set once when the audit starts and no node changes them. The API always sets `web_search` to off.
 
 Any node can also add to `errors`, except the Reviewer, which records its error in `review`.
 
@@ -165,9 +170,24 @@ Updates:
 
 Responsible for:
 
-* Asking one model each question directly, with web search off
+* Asking one model each question directly, exactly as written
 * Evaluating prospect visibility
 * Comparing visibility against identified competitors
+* If web search is on, recording what was searched for, found and cited
+
+What it measures depends on `web_search`:
+
+* **Off:** what the model says from its training data
+* **On:** what the model says, and which websites it cites, when it can search the web
+
+With web search on, `web_search.py` adds Claude's search tool (at most three searches for each question, localised to `country` if there is one) and reads the response:
+
+* Claude decides whether to search. Each question is recorded as `searched`, `answered without searching` or `failed`.
+* A failed search arrives inside a successful response, so the code looks for it. If every search failed, or the answer wasn't finished, the question is failed and excluded from every percentage.
+* If the API pauses a long response, it is sent back so Claude can continue, up to a fixed number of requests.
+* Only the text after the last search result is the answer. It is saved as plain text, so mentions are scored the same way in both modes.
+
+`citations.py` then counts, for the answered questions, how many cite the audited hostname or a subdomain of it, and how many cite each other domain. Citations are never part of the overall score.
 
 All operations are wrapped in error handling to prevent workflow failure.
 
@@ -175,6 +195,10 @@ Updates:
 
 * `prospect_visibility`
 * `competitor_visibility`
+* `raw_answers`
+* `visibility_model`
+* `web_searches`
+* `citations` (only if web search is on)
 
 ---
 
@@ -202,7 +226,7 @@ Responsible for:
 * Listing each factual claim in the draft with a verdict (supported, unsupported or contradicted) and the evidence
 * Checking in code that every quoted claim is really in the draft
 
-It can't change the draft or the score. If the call fails or returns no claims, the draft is recorded as "not reviewed", never as passed. It gets the audit's limits from `audit_limits.py`, the same list the Report Node uses.
+It can't change the draft or the score. If the call fails or returns no claims, the draft is recorded as "not reviewed", never as passed. It gets the audit's limits from `audit_limits.py`, the same list the Report Node uses. If web search was on, both also get the same citation data, from `citation_evidence()` in `citations.py`.
 
 Updates:
 
@@ -301,7 +325,7 @@ The API returns the PDF in its response and deletes the file. Nothing is emailed
 * A review only counts for the exact text it checked. An edited draft needs a new, successful review before it can be approved.
 * Approving a flagged draft, or an original draft that wasn't reviewed, needs a written reason.
 * Draft text that no reviewer quote covers is listed for the person to read. Code works this out when the audit is shown. It doesn't block approval.
-* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked.
+* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked. Citations are recalculated too, from the saved searches. They are only in the scores of audits with web search on, so older audits still match.
 * If the PDF can't be created, the audit goes back to `pending`.
 
 The pause is a saved file, not a LangGraph checkpointer: the graph has already finished, and a file survives a restart and is easy to inspect.

@@ -10,7 +10,7 @@ command, `audit.py`, runs the same audit with a review and an approval step.
 main.py                        POST /generate_report: runs the graph, returns the PDF
   └─ research                  scrapes the site, extracts name, competitors, questions   (Firecrawl + Haiku 4.5)
        ├─ technical_audit      checks robots.txt, llms.txt, llms-full.txt, schema        (no model)
-       └─ visibility_analysis  asks each question, counts who is mentioned               (Haiku 4.5, no web search)
+       └─ visibility_analysis  asks each question, counts who is mentioned               (Haiku 4.5, web search off)
             └─ report          waits for both, scores, writes a draft                    (Sonnet 5)
                  └─ render_pdf         pdf_generator.py fills templates/report.html      (no model)
 
@@ -25,6 +25,12 @@ them and `state.py` defines the state they share. The two middle nodes run in
 parallel. If research fails, both are skipped and the API returns 422, no PDF.
 `audit_limits.py` lists what the audit didn't measure, for both report and reviewer.
 
+Local audits can turn on web search with `--web-search`. The API never does.
+- **Off:** measures what the model says from its training data.
+- **On:** measures what it says and which websites it cites when it can search the web.
+  `web_search.py` asks and reads the response; `citations.py` counts citations by
+  domain. Citations are separate from mentions and never part of the score.
+
 ## Commands
 
 Run from the repo root, with the virtualenv active.
@@ -35,6 +41,7 @@ Run from the repo root, with the virtualenv active.
 | configure | `cp .env.example .env`, then fill in the keys |
 | run | `uvicorn main:app --reload --app-dir src/aeo_agent`; if `INTERNAL_API_KEY` is set, requests need an `X-API-Key` header |
 | local audit | `python src/aeo_agent/audit.py run URL --questions questions/quickbooks_uk.txt`; **calls live, paid APIs** |
+| with web search | add `--web-search --country GB` to the local audit; up to three paid searches for each question |
 | approve | `python src/aeo_agent/audit.py review outputs/FILE.json`; needs a person at a terminal, and editing makes a paid call |
 | tests | `LANGSMITH_TRACING=false python -m pytest -q`; without the prefix, a `.env` with tracing on sends test runs to LangSmith |
 | smoke test | `python -m pytest tests/test_pipeline_smoke.py -v -s`; **calls live, paid APIs** (Firecrawl, Anthropic), so the normal test run skips it |
