@@ -22,6 +22,8 @@ STATE = {
     "competitor_visibility": {"Widget Corp": 50.0},
     "visibility_model": "model-x",
     "web_search": True,
+    "country": "GB",
+    "citations": {"prospect_citation_rate": 50.0},
 }
 
 
@@ -31,7 +33,7 @@ def test_render_pdf_uses_the_draft_and_what_the_audit_recorded(monkeypatch):
 
     assert render_pdf(STATE) == {"pdf_path": "/tmp/report.pdf"}
 
-    # The model, web search status and date are the audit's own, not today's settings
+    # The model, web search settings and date are the audit's own, not today's settings
     expected = {key: value for key, value in STATE.items() if key != "draft"}
     assert generate_pdf.call_args.kwargs == {**expected, **STATE["draft"]}
 

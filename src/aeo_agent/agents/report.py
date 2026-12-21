@@ -1,10 +1,12 @@
 from state import AgentState
+import json
 import logging
 from typing import List
 from pydantic import BaseModel, Field
 from langchain_anthropic import ChatAnthropic
 from agents.technical_audit import AI_CRAWLERS
 from audit_limits import audit_limits
+from citations import citation_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +81,10 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
     """Gives the model the audit's results, how the score is made up and what the audit didn't measure."""
     visibility = state['prospect_visibility']
     robots_txt = state['robots_txt']
+    evidence = citation_evidence(state)
+    citations = ""
+    if evidence:
+        citations = f"\n        **Websites cited in the answers:** {json.dumps(evidence, ensure_ascii=False)}"
     limits = "\n        - ".join(audit_limits(state['visibility_model'], state['web_search']))
     return f"""
         Here is the data for your analysis:
@@ -94,7 +100,7 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
         **Prospect's visibility:** {visibility.get('total_prospect_score')}% of answered questions
         **Mentioned in each answer (1 = yes, 0 = no):** {visibility.get('query_breakdown', {})}
         **Questions that failed and are excluded from every percentage:** {len(visibility.get('failed_queries', {}))}
-        **Competitor visibility:** {state['competitor_visibility']}
+        **Competitor visibility:** {state['competitor_visibility']}{citations}
 
         **Overall score:** {overall_score}/10, rounded from:
         - Technical points: {technical_points:g}/6 (schema 3, robots.txt access for AI crawlers 2, llms.txt or llms-full.txt 1)

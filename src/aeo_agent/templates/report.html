@@ -116,6 +116,19 @@
   .bar--zero .bar__pct { color: #a1a1aa; }
   .bar--zero .bar__fill { background: #e4e4e7; }
 
+  /* ===== SOURCES CITED (only when web search was on) ===== */
+  .sources { padding: .3in .62in 0; }
+  .sources h2 { font-family: 'Newsreader', serif; font-weight: 600; font-size: 30px; line-height: 1.05; letter-spacing: -.022em; margin: 14px 0 .24in; }
+  .stats { display: grid; grid-template-columns: .8fr 1fr 1.6fr; gap: .3in; padding: .18in 0; border-top: 1px solid #e7e7ea; border-bottom: 1px solid #e7e7ea; margin-bottom: .2in; }
+  .stats > div { min-width: 0; }
+  .stat__value { font-family: 'Newsreader', serif; font-size: 30px; font-weight: 600; line-height: 1; color: #4f46e5; }
+  .stat__label { font-size: 12px; line-height: 1.45; color: #52525b; margin-top: 8px; overflow-wrap: anywhere; }
+  .sources .bar { padding: 7px 0 6px; }
+  .sources .bar__name { min-width: 0; overflow-wrap: anywhere; }
+  .sources .bar__pct { flex-shrink: 0; }
+  .sources .insight { margin-top: .16in; }
+  .sources .insight p + p { margin-top: 6px; }
+
   /* ===== PAGE FOOT ===== */
   .foot { position: absolute; left: 0; right: 0; bottom: 0; padding: .24in .62in .28in; display: flex; align-items: center; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: .05em; color: #a1a1aa; }
   .foot--ruled { border-top: 1px solid #e7e7ea; }
@@ -195,7 +208,7 @@
       {%- endmacro %}
 
       {% if robots_txt.exists and not robots_txt.blocked_ai_crawlers %}
-        {{ check_row('robots.txt', 'pass', 'allowed') }}
+        {{ check_row('robots.txt', 'pass', 'not blocked site-wide') }}
       {% elif robots_txt.exists and robots_txt.blocked_ai_crawlers %}
         {{ check_row('robots.txt', 'crit', 'blocking AI') }}
       {% else %}
@@ -248,13 +261,11 @@
 
   <footer class="foot">
     <span>CONFIDENTIAL — PREPARED BY NOMADIC DIGITAL</span>
-    <span>01 / 02</span>
+    <span>01 / {{ '03' if sources else '02' }}</span>
   </footer>
 </section>
 
-<!-- ==================== PAGE 2 ==================== -->
-<section class="page">
-
+{% macro running_header() -%}
   <div class="runhead">
     <div class="runhead__left">
       <span class="runhead__nd">ND<span>.</span></span>
@@ -263,6 +274,65 @@
     </div>
     <span class="runhead__client">{{ business_name }}</span>
   </div>
+{%- endmacro %}
+
+{% if sources %}
+<!-- ==================== SOURCES CITED ==================== -->
+<section class="page">
+
+  {{ running_header() }}
+
+  <div class="sources">
+    <div class="row-label"><span class="dot"></span><span class="eyebrow">SOURCES CITED</span></div>
+    <h2>Which websites the answers cited.</h2>
+
+    <div class="stats">
+      <div>
+        <div class="stat__value">{{ sources.country }}</div>
+        <div class="stat__label">country the search results were localised to</div>
+      </div>
+      <div>
+        <div class="stat__value">{{ sources.searched_count }} of {{ query_count }}</div>
+        <div class="stat__label">answers used web search</div>
+      </div>
+      <div>
+        <div class="stat__value">{{ sources.citation_rate }}%</div>
+        <div class="stat__label">of answers cited {{ sources.site }}. This is separate from mentions and isn't part of the overall score</div>
+      </div>
+    </div>
+
+    <div class="vis__head">
+      <span class="eyebrow">MOST-CITED DOMAINS</span>
+      <span class="vis__count">{{ sources.domains | length }} OF {{ sources.domain_count }} SHOWN</span>
+    </div>
+    {% for name, count, share, is_prospect in sources.domains %}
+    <div class="bar{% if is_prospect %} bar--self{% endif %}">
+      <div class="bar__top"><span class="bar__name">{{ name }}</span><span class="bar__pct">{{ count }} of {{ query_count }} answers</span></div>
+      <div class="bar__track"><div class="bar__fill" style="width:{{ share }}%"></div></div>
+    </div>
+    {% else %}
+    <p class="stat__label">No websites were cited.</p>
+    {% endfor %}
+
+    <div class="insight">
+      <div class="insight__label">WHAT THIS CAN'T SHOW</div>
+      {% for limit in sources.limits %}
+      <p>{{ limit }}</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <footer class="foot">
+    <span>CONFIDENTIAL — PREPARED BY NOMADIC DIGITAL</span>
+    <span>02 / 03</span>
+  </footer>
+</section>
+{% endif %}
+
+<!-- ==================== LAST PAGE ==================== -->
+<section class="page">
+
+  {{ running_header() }}
 
   <div class="fixes">
     <div class="row-label"><span class="dot"></span><span class="eyebrow">CHANGES TO TEST</span></div>
@@ -297,7 +367,7 @@
 
   <footer class="foot foot--ruled">
     <span>CONFIDENTIAL — PREPARED BY NOMADIC DIGITAL FOR {{ business_name | upper }}</span>
-    <span>02 / 02</span>
+    <span>{{ '03 / 03' if sources else '02 / 02' }}</span>
   </footer>
 </section>
 

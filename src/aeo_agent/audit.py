@@ -200,6 +200,7 @@ def print_citations(audit: Dict[str, Any], citations: Dict[str, Any]) -> None:
             print(f"  {question}")
 
     print(f"\nAnswers that cite {domain(audit['url'])} or a subdomain of it: {percent(citations['prospect_citation_rate'])}")
+    questions("Answered without searching the web", citations["answered_without_searching"])
     questions("Mentioned but not cited", citations["mentioned_not_cited"])
     questions("Cited but not mentioned", citations["cited_not_mentioned"])
     print(f"Pages it was cited for: {len(citations['prospect_pages']) or 'none'}")

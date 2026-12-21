@@ -4,7 +4,7 @@ calls no API, so saved audits can be re-scored. Citations are kept apart from me
 and from the overall score, and only pages cited in an answer count, not every page found.
 """
 from collections import Counter
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from urllib.parse import urldefrag, urlsplit
 
 from web_search import NOT_SEARCHED
@@ -63,4 +63,42 @@ def score_citations(site_url: str, mentioned: Dict[str, int], web_searches: Dict
             for url, count in ranked(pages)
         ],
         "cited_domains": [{"domain": name, "questions": count} for name, count in ranked(domains)],
+    }
+
+
+def citation_evidence(state) -> Optional[Dict[str, Any]]:
+    """
+    The citation results as the report model and the reviewer both see them, so claims
+    are checked against the data they were written from. None if web search was off.
+    """
+    citations = state.get("citations")
+    if citations is None:
+        return None
+    answers = len(citations["cited"])
+    not_searched = citations["answered_without_searching"]
+    return {
+        "what_this_is": (
+            "A citation is a link to a website in an answer. A mention is the business's name in an answer. They are "
+            "counted separately, and citations are not part of the overall score."
+        ),
+        "country_search_results_were_localised_to": state["country"],
+        "answers": answers,
+        "answers_that_used_web_search": answers - len(not_searched),
+        "answers_written_without_searching": not_searched,
+        "business_website": domain(state["input_url"]),
+        "business_website_cited_in_percent_of_answers": citations["prospect_citation_rate"],
+        "business_website_cited_in_each_answer": citations["cited"],
+        "business_mentioned_but_website_not_cited": citations["mentioned_not_cited"],
+        "business_website_cited_but_business_not_mentioned": citations["cited_not_mentioned"],
+        "business_pages_cited": [
+            {"url": page["url"], "answers": page["questions"], "under_the_audited_path": page["under_audited_path"]}
+            for page in citations["prospect_pages"]
+        ],
+        "domains_cited_by_number_of_answers": {
+            item["domain"]: item["questions"] for item in citations["cited_domains"]
+        },
+        "domains_cited_in_each_answer": {
+            question: sorted({domain(citation["url"]) for citation in state["web_searches"][question]["citations"]})
+            for question in citations["cited"]
+        },
     }

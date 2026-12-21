@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from agents.report import score_breakdown, score_inputs
 from audit_limits import audit_limits
+from citations import citation_evidence
 from state import AgentState
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ def build_evidence(state) -> Dict[str, Any]:
     technical_points, visibility_points = score_breakdown(*score_inputs(state))
     robots_txt = state["robots_txt"]
     visibility = state["prospect_visibility"]
+    citations = citation_evidence(state)
     return {
         "business": {
             "name": state["business_name"],
@@ -94,6 +96,7 @@ def build_evidence(state) -> Dict[str, Any]:
             "business_mentioned_in_each_answer": visibility.get("query_breakdown", {}),
             "competitors_mentioned_in_percent_of_answers": state["competitor_visibility"],
         },
+        **({"websites_cited_in_the_answers": citations} if citations else {}),
         "competitors": state["competitors"],
         "questions": state["core_queries"],
         "answers": state["raw_answers"],

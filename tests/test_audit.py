@@ -15,7 +15,7 @@ from agents import research as research_module
 from agents import reviewer as reviewer_module
 from agents import technical_audit as technical_module
 from agents import visibility_analysis as visibility_module
-from agents.report import ReportOutput
+from agents.report import ReportOutput, build_user_prompt
 from agents.render_pdf import render_pdf
 from agents.research import ResearchExtraction
 from agents.reviewer import ReviewOutput, build_evidence
@@ -345,6 +345,56 @@ def test_rescore_recalculates_citations_without_calling_any_api(searched, monkey
     output = capsys.readouterr().out
     assert "or a subdomain of it: 0.0%" in output
     assert "Changed." in output
+
+
+def test_the_saved_audit_gives_the_same_citation_evidence_and_pdf_as_the_live_one(pipeline, monkeypatch, tmp_path):
+    pipeline.bind_tools.return_value.invoke.side_effect = [real_response(), response(text("Try QuickBooks."))]
+    live = audit.local_app.invoke(initial_state(URL, ["q1", "q2"], web_search=True, country="GB"))
+    saved = audit.state_from_audit(json.loads(json.dumps(audit.build_audit(live))))
+
+    assert build_evidence(live)["websites_cited_in_the_answers"]["answers_that_used_web_search"] == 1
+    assert build_evidence(saved) == build_evidence(live)
+    assert build_user_prompt(saved, 8, 6, 2) == build_user_prompt(live, 8, 6, 2)
+
+    html = MagicMock()
+    monkeypatch.setattr(pdf_generator, "HTML", html)
+    monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(render_pdf_module, "generate_pdf", pdf_generator.generate_pdf)
+    assert "pdf_path" in render_pdf(live)
+    assert "pdf_path" in render_pdf(saved)
+    from_live, from_saved = [call.kwargs["string"] for call in html.call_args_list]
+    assert "MOST-CITED DOMAINS" in from_live
+    assert from_saved == from_live
+
+
+def test_review_shows_the_citations_and_the_answers_that_did_not_search(pipeline, person, capsys):
+    pipeline.bind_tools.return_value.invoke.side_effect = [
+        response(query(), found(UK_PAGE), text("Try QuickBooks.", UK_PAGE), searches=1),
+        response(text("Try Xero.")),
+    ]
+    audit.save_audit(audit.build_audit(audit.local_app.invoke(
+        initial_state(URL, ["q1", "q2"], web_search=True, country="GB"),
+    )))
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    person(path)
+
+    output = capsys.readouterr().out
+    assert "or a subdomain of it: 50.0%" in output
+    assert "Answered without searching the web: 1\n  q2" in output
+    assert "  1  quickbooks.intuit.com" in output
+    assert "asked directly with web search on (GB)" in output
+
+
+def test_an_edited_draft_is_reviewed_with_the_saved_citations(searched, person, editor):
+    _claims_all_supported()
+    editor(lambda draft: draft.update(quick_win="Test one page"))
+
+    assert person(searched, "edit", "yes", "approve") == 0
+
+    assert '"gov.uk": 2' in _review_model().invoke.call_args.args[0][1]["content"]
+    kwargs = render_pdf_module.generate_pdf.call_args.kwargs
+    assert (kwargs["country"], kwargs["citations"]) == ("GB", _read(searched)["scores"]["citations"])
 
 
 def test_an_audit_saved_before_web_search_was_added_can_still_be_approved(pending, person, capsys):

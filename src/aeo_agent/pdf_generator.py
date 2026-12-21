@@ -2,6 +2,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 # On macOS, Homebrew installs pango/gobject under /opt/homebrew/lib which is not
 # on the default dyld search path. Set it before WeasyPrint's cffi calls dlopen.
@@ -14,8 +15,12 @@ if sys.platform == "darwin":
 from jinja2 import Environment, FileSystemLoader
 from weasyprint import HTML
 
+from audit_limits import web_search_limits
+from citations import domain, is_on_site
+
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 REPORTS_DIR = Path(__file__).parent.parent.parent / "reports"
+MAX_DOMAINS = 8  # the most that fit on the page if every name is long
 
 
 def generate_pdf(
@@ -34,12 +39,15 @@ def generate_pdf(
     competitor_visibility: dict,
     visibility_model: str,
     web_search: bool,
+    country: Optional[str],
+    citations: Optional[dict],
     audit_date: str,
 ) -> str:
     """
     Render the Jinja2 HTML template and write a PDF. Returns the output file path.
     audit_date is in ISO 8601 format. It can be earlier than today: the PDF may be
-    created days after the audit.
+    created days after the audit. citations is None if web search was off, and the
+    page about them is then left out.
     """
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -52,6 +60,23 @@ def generate_pdf(
         (name, round(score), max(round(score), 2) if round(score) == 0 else round(score))
         for name, score in sorted_competitors
     ]
+
+    sources = None
+    if citations:
+        domains = citations["cited_domains"]
+        sources = {
+            "country": country or "not set",
+            "searched_count": query_count - len(citations["answered_without_searching"]),
+            "site": domain(input_url),
+            "citation_rate": round(citations["prospect_citation_rate"]),
+            "domains": [
+                (item["domain"], item["questions"], round(item["questions"] / query_count * 100),
+                 is_on_site(f"https://{item['domain']}", input_url))
+                for item in domains[:MAX_DOMAINS]
+            ],
+            "domain_count": len(domains),
+            "limits": web_search_limits(visibility_model),
+        }
 
     # The score mixes technical checks and visibility, so the label can't describe just one
     if overall_score >= 7:
@@ -83,6 +108,7 @@ def generate_pdf(
         competitor_bars=competitor_bars,
         visibility_model=visibility_model,
         web_search=web_search,
+        sources=sources,
         audit_date=datetime.fromisoformat(audit_date).strftime("%d %B %Y"),
     )
 

@@ -3,8 +3,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from agents import reviewer as reviewer_module
-from agents.reviewer import ReviewOutput, flagged_claims, reviewer, unchecked_text
+from agents.reviewer import ReviewOutput, build_evidence, flagged_claims, reviewer, unchecked_text
 from audit_limits import audit_limits
+from citations import citation_evidence, score_citations
 
 DRAFT = {
     "high_level_summary": 'Acme was named in 1 of 2 answers, including "best widget maker".',
@@ -128,6 +129,25 @@ def test_the_reviewer_sees_all_the_evidence_and_the_draft(model):
     ):
         assert expected in user
     for limit in audit_limits("model-x", False):
+        assert limit in user
+
+
+def test_the_reviewer_gets_the_same_citation_data_as_the_report(model):
+    questions = ["best widget maker", "widget repairs"]
+    searches = {question: {"status": "searched", "citations": [
+        {"url": "https://www.widget.com/a", "title": "Title", "cited_text": "Quote"},
+    ]} for question in questions}
+    state = _state(web_search=True, country="GB", web_searches=searches, citations=score_citations(
+        "https://example.com", {question: 1 for question in questions}, searches,
+    ))
+
+    assert build_evidence(state)["websites_cited_in_the_answers"] == citation_evidence(state)
+    assert "websites_cited_in_the_answers" not in build_evidence(_state())
+
+    reviewer(state)
+    user = model.invoke.call_args.args[0][1]["content"]
+    assert '"widget.com": 2' in user
+    for limit in audit_limits("model-x", True):
         assert limit in user
 
 
