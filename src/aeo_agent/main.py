@@ -13,6 +13,7 @@ from fastapi.security.api_key import APIKeyHeader
 from pydantic import BaseModel, HttpUrl
 
 from graph import app as graph_app
+from state import initial_state
 
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("agents").setLevel(logging.INFO)
@@ -62,29 +63,7 @@ async def generate_report(request: ReportRequest, _ = Security(require_api_key))
     url_str = str(request.url)
 
     try:
-        result = await graph_app.ainvoke({
-            "input_url": url_str,
-            "email": "",
-            "errors": [],
-            "business_name": "",
-            "brand_aliases": [],
-            "description": "",
-            "competitors": [],
-            "core_queries": [],
-            "llms_txt": {},
-            "llms_full_txt": {},
-            "robots_txt": {},
-            "schema": {},
-            "prospect_visibility": {},
-            "competitor_visibility": {},
-            "raw_html": None,
-            "key_improvements": [],
-            "visibility_insight": "",
-            "quick_win": "",
-            "overall_score": 0,
-            "high_level_summary": "",
-            "pdf_path": ""
-        })
+        result = await graph_app.ainvoke(initial_state(url_str))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Report generation failed: {e}") from e
 

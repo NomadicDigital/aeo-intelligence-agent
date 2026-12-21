@@ -6,6 +6,8 @@ from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
 
+VISIBILITY_MODEL = "claude-haiku-4-5-20251001"
+
 
 def score_answers(
     business_name: str,
@@ -57,7 +59,7 @@ def visibility_analysis(state:AgentState) -> AgentState:
     """
     answers = {}
     failures = {}
-    llm = ChatAnthropic(model="claude-haiku-4-5-20251001", temperature=0)
+    llm = ChatAnthropic(model=VISIBILITY_MODEL, temperature=0)
     for query in state['core_queries']:
         try:
             logger.debug("Querying visibility for: %s", query)
@@ -77,6 +79,8 @@ def visibility_analysis(state:AgentState) -> AgentState:
         answers,
         failures,
     )
+
+    final_update['raw_answers'] = answers
 
     if failures:
         final_update['errors'] = [

@@ -147,7 +147,7 @@ def research(state:AgentState) -> AgentState:
             "brand_aliases": clean_aliases(extraction.brand_aliases, extraction.parent_company),
             "description": extraction.description,
             "competitors": extraction.competitors,
-            "core_queries": extraction.core_queries,
+            "core_queries": state.get("fixed_queries") or extraction.core_queries,
             "raw_html": data.raw_html
         }
 
