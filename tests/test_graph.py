@@ -73,7 +73,7 @@ def _base_state(**overrides):
 
 @pytest.mark.parametrize("local, after_the_draft", [
     (False, ["render_pdf"]),  # the API has no reviewer
-    (True, ["reviewer", "render_pdf"]),
+    (True, ["reviewer"]),  # a local audit has no PDF until a person approves it
 ])
 def test_each_node_runs_exactly_once(local, after_the_draft):
     call_log = []

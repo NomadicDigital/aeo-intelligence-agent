@@ -123,7 +123,7 @@ def reviewer(state: AgentState) -> AgentState:
     the draft counts as not reviewed, never as passed.
     """
     draft = state["draft"]
-    review = {"status": "not reviewed", "model": REVIEW_MODEL, "claims": [], "error": None}
+    review = {"status": "not reviewed", "model": REVIEW_MODEL, "claims": [], "error": None, "reviewed_draft": draft}
     try:
         # Sonnet 5 thinks before it answers, and that counts towards max_tokens. If the
         # limit is reached the reply is cut off, fails to parse and is not a review.

@@ -47,7 +47,8 @@ def build_graph(
     """
     Wires up and compiles the pipeline. The node functions are parameters so
     tests can run the real topology with stub nodes and no external API calls.
-    Only local audits have a reviewer: the API returns a PDF without one.
+    A local audit ends with a review and has no PDF step: audit.py creates the PDF
+    once a person approves the draft. The API returns a PDF without a review.
     """
     graph = StateGraph(AgentState)
 
@@ -59,7 +60,6 @@ def build_graph(
     graph.add_node('technical_audit', technical_audit_node)
     graph.add_node('visibility_analysis', visibility_analysis_node)
     graph.add_node('report', report_node)
-    graph.add_node('render_pdf', render_pdf_node)
 
     # --------------------------------------------------
     # Stage 1: Entry Point
@@ -90,16 +90,17 @@ def build_graph(
     graph.add_edge(["technical_audit", "visibility_analysis"], "report")
 
     # --------------------------------------------------
-    # Stage 5: Review (local only) and PDF
+    # Stage 5: Review (local) or PDF (API)
     # --------------------------------------------------
 
     if local:
         graph.add_node('reviewer', reviewer_node)
         graph.add_conditional_edges("report", has_draft, {True: "reviewer", False: END})
-        graph.add_edge("reviewer", "render_pdf")
+        graph.add_edge("reviewer", END)
     else:
+        graph.add_node('render_pdf', render_pdf_node)
         graph.add_conditional_edges("report", has_draft, {True: "render_pdf", False: END})
-    graph.add_edge("render_pdf", END)
+        graph.add_edge("render_pdf", END)
     return graph.compile()
 
 
