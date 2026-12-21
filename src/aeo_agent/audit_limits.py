@@ -8,7 +8,8 @@ def web_search_limits(visibility_model: str) -> List[str]:
         "answers from ChatGPT, Perplexity, Gemini, Google AI Overviews or the Claude app.",
         "Results can change from day to day and between runs, so one repeat of these questions can't prove a change "
         "worked.",
-        "A citation shows which source an answer used, not why it was chosen.",
+        "A citation shows which source an answer used, not why it was chosen. The audit also can't show why a website "
+        "wasn't found in a search.",
     ]
 
 

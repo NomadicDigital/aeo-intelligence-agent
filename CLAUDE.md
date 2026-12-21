@@ -29,7 +29,8 @@ Local audits can turn on web search with `--web-search`. The API never does.
 - **Off:** measures what the model says from its training data.
 - **On:** measures what it says and which websites it cites when it can search the web.
   `web_search.py` asks and reads the response; `citations.py` counts citations by
-  domain. Citations are separate from mentions and never part of the score.
+  domain, and whether searches found the site. Both are separate from mentions and
+  never part of the score.
 
 ## Commands
 

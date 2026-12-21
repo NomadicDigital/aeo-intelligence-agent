@@ -24,6 +24,7 @@ STATE = {
     "web_search": True,
     "country": "GB",
     "citations": {"prospect_citation_rate": 50.0},
+    "found_in_search": {"prospect_found_rate": 50.0},
 }
 
 

@@ -84,6 +84,7 @@ def test_visibility_analysis_with_web_search_scores_only_the_final_answers(monke
     }
     assert result["citations"]["cited_domains"] == [{"domain": "widget.com", "questions": 1}]
     assert result["citations"]["cited"] == {"q1": 0, "q2": 0}
+    assert result["found_in_search"]["searched_not_found"] == ["q1"]
 
 
 def test_visibility_analysis_counts_aliases_and_ignores_partial_words(monkeypatch):

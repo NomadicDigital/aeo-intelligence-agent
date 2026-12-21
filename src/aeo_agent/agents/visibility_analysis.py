@@ -2,7 +2,7 @@ from state import AgentState
 import logging
 from typing import Any, Dict, List
 from brand_matching import is_mentioned
-from citations import score_citations
+from citations import score_citations, score_found
 from langchain_anthropic import ChatAnthropic
 from web_search import ask_with_web_search, web_search_tool
 
@@ -97,7 +97,9 @@ def visibility_analysis(state:AgentState) -> AgentState:
     final_update['web_searches'] = web_searches
     if web_search:
         mentioned = final_update['prospect_visibility']['query_breakdown']
-        final_update['citations'] = score_citations(state['input_url'], mentioned, web_searches)
+        citations = score_citations(state['input_url'], mentioned, web_searches)
+        final_update['citations'] = citations
+        final_update['found_in_search'] = score_found(state['input_url'], citations['cited'], web_searches)
     # Saved with the results, so a PDF made later states what was really used
     final_update['visibility_model'] = VISIBILITY_MODEL
 

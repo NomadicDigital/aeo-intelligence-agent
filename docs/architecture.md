@@ -91,6 +91,7 @@ class AgentState(TypedDict):
     raw_answers: Dict[str, str]
     web_searches: Dict[str, Dict[str, Any]]
     citations: Optional[Dict[str, Any]]
+    found_in_search: Optional[Dict[str, Any]]
     visibility_model: str
 
     # Report
@@ -114,7 +115,7 @@ Each node is responsible for updating a distinct portion of the shared state.
 | ------------------- | ----------------------------------------------------------------------------------------------------- |
 | Research            | `business_name`, `brand_aliases`, `description`, `competitors`, `core_queries`, `raw_html`            |
 | Technical Audit     | `llms_txt`, `llms_full_txt`, `robots_txt`, `schema`                                                   |
-| Visibility Analysis | `prospect_visibility`, `competitor_visibility`, `raw_answers`, `visibility_model`, `web_searches`, `citations` |
+| Visibility Analysis | `prospect_visibility`, `competitor_visibility`, `raw_answers`, `visibility_model`, `web_searches`, `citations`, `found_in_search` |
 | Report              | `overall_score`, `draft`                                                                              |
 | Reviewer            | `review`                                                                                              |
 | PDF                 | `pdf_path`                                                                                            |
@@ -188,7 +189,7 @@ With web search on, `web_search.py` adds Claude's search tool (at most three sea
 * If the API pauses a long response, it is sent back so Claude can continue, up to a fixed number of requests.
 * Only the text after the last search result is the answer. It is saved as plain text, so mentions are scored the same way in both modes.
 
-`citations.py` then counts, for the answered questions, how many cite the audited hostname or a subdomain of it, and how many cite each other domain. Citations are never part of the overall score.
+`citations.py` then counts, for the answered questions, how many cite the audited hostname or a subdomain of it, and how many cite each other domain. It also counts the answered questions whose search results included the audited site, which separates "found but not cited" from "never found". Neither is part of the overall score.
 
 All operations are wrapped in error handling to prevent workflow failure.
 
@@ -199,7 +200,7 @@ Updates:
 * `raw_answers`
 * `visibility_model`
 * `web_searches`
-* `citations` (only if web search is on)
+* `citations` and `found_in_search` (only if web search is on)
 
 ---
 
@@ -227,7 +228,7 @@ Responsible for:
 * Listing each factual claim in the draft with a verdict (supported, unsupported or contradicted) and the evidence
 * Checking in code that every quoted claim is really in the draft
 
-It can't change the draft or the score. If the call fails or returns no claims, the draft is recorded as "not reviewed", never as passed. It gets the audit's limits from `audit_limits.py`, the same list the Report Node uses. If web search was on, both also get the same citation data, from `citation_evidence()` in `citations.py`.
+It can't change the draft or the score. If the call fails or returns no claims, the draft is recorded as "not reviewed", never as passed. It gets the audit's limits from `audit_limits.py`, the same list the Report Node uses. If web search was on, both also get the same citation and search data, from `citation_evidence()` in `citations.py`.
 
 Updates:
 
@@ -326,7 +327,7 @@ The API returns the PDF in its response and deletes the file. Nothing is emailed
 * A review only counts for the exact text it checked. An edited draft needs a new, successful review before it can be approved.
 * Approving a flagged draft, or an original draft that wasn't reviewed, needs a written reason.
 * Draft text that no reviewer quote covers is listed for the person to read. Code works this out when the audit is shown. It doesn't block approval.
-* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked. Citations are recalculated too, from the saved searches. They are only in the scores of audits with web search on, so older audits still match.
+* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked. Citations and search results are recalculated too, from the saved searches. A measurement added to the code after an audit was saved is shown, but doesn't block approval.
 * If the PDF can't be created, the audit goes back to `pending`.
 
 The pause is a saved file, not a LangGraph checkpointer: the graph has already finished, and a file survives a restart and is easy to inspect.

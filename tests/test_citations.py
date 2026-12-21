@@ -1,6 +1,6 @@
 import pytest
 
-from citations import domain, is_on_site, is_under_path, score_citations
+from citations import domain, is_on_site, is_under_path, score_citations, score_found
 
 SITE = "https://quickbooks.intuit.com/uk/"
 
@@ -98,3 +98,22 @@ def test_nothing_is_measured_when_every_question_failed():
     scores = score_citations(SITE, {}, {"q1": _searches(status="failed")})
 
     assert scores["prospect_citation_rate"] is None
+    assert score_found(SITE, {}, {"q1": _searches(status="failed")})["prospect_found_rate"] is None
+
+
+def test_found_but_not_cited_is_kept_apart_from_never_found():
+    page, other = "https://quickbooks.intuit.com/us/", "https://turbotax.intuit.com/"
+    searches = {
+        "q1": _searches(page, found=[other, page]),
+        "q2": _searches("https://gov.uk/", found=["https://community.quickbooks.intuit.com/", "https://gov.uk/"]),
+        "q3": _searches("https://gov.uk/", found=["https://gov.uk/", other]),  # a sister brand isn't the site
+        "q4": _searches(status="answered without searching"),
+        "q5": _searches(found=[page], status="failed"),  # not answered, so not counted
+    }
+
+    assert score_found(SITE, {"q1": 1, "q2": 0, "q3": 0, "q4": 0}, searches) == {
+        "prospect_found_rate": 50.0,
+        "found": {"q1": 1, "q2": 1, "q3": 0, "q4": 0},
+        "found_not_cited": ["q2"],
+        "searched_not_found": ["q3"],  # q4 never searched, so its site can't have been missed
+    }

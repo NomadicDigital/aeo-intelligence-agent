@@ -119,7 +119,8 @@
   /* ===== SOURCES CITED (only when web search was on) ===== */
   .sources { padding: .3in .62in 0; }
   .sources h2 { font-family: 'Newsreader', serif; font-weight: 600; font-size: 30px; line-height: 1.05; letter-spacing: -.022em; margin: 14px 0 .24in; }
-  .stats { display: grid; grid-template-columns: .8fr 1fr 1.6fr; gap: .3in; padding: .18in 0; border-top: 1px solid #e7e7ea; border-bottom: 1px solid #e7e7ea; margin-bottom: .2in; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: .26in; padding-top: .18in; border-top: 1px solid #e7e7ea; }
+  .stats__note { font-size: 12px; line-height: 1.45; color: #52525b; margin: .12in 0 .2in; padding-bottom: .16in; border-bottom: 1px solid #e7e7ea; overflow-wrap: anywhere; }
   .stats > div { min-width: 0; }
   .stat__value { font-family: 'Newsreader', serif; font-size: 30px; font-weight: 600; line-height: 1; color: #4f46e5; }
   .stat__label { font-size: 12px; line-height: 1.45; color: #52525b; margin-top: 8px; overflow-wrap: anywhere; }
@@ -296,10 +297,15 @@
         <div class="stat__label">answers used web search</div>
       </div>
       <div>
+        <div class="stat__value">{{ sources.found_rate }}%</div>
+        <div class="stat__label">of answers found the audited site in a search</div>
+      </div>
+      <div>
         <div class="stat__value">{{ sources.citation_rate }}%</div>
-        <div class="stat__label">of answers cited {{ sources.site }}. This is separate from mentions and isn't part of the overall score</div>
+        <div class="stat__label">of answers cited the audited site</div>
       </div>
     </div>
+    <p class="stats__note">The audited site is {{ sources.site }} and its subdomains. Neither percentage is part of the overall score.</p>
 
     <div class="vis__head">
       <span class="eyebrow">MOST-CITED DOMAINS</span>

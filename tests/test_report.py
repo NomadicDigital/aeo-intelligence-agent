@@ -5,7 +5,7 @@ from agents import report as report_module
 from agents.report import KeyImprovement, ReportOutput, calculate_score, report, score_breakdown
 from agents.visibility_analysis import VISIBILITY_MODEL
 from audit_limits import audit_limits
-from citations import citation_evidence, score_citations
+from citations import citation_evidence, score_citations, score_found
 
 
 def test_calculate_score_combines_signals():
@@ -104,7 +104,7 @@ def _base_state(**overrides):
 
 
 WEB_SEARCHES = {"best widget maker": {
-    "status": "searched", "citations": [{"url": "https://example.com/widgets", "title": "Widgets", "cited_text": "Quote"}],
+    "status": "searched", "found": [], "citations": [{"url": "https://example.com/widgets", "title": "Widgets", "cited_text": "Quote"}],
 }}
 
 DRAFT = {
@@ -113,6 +113,14 @@ DRAFT = {
     "visibility_insight": "Insight",
     "quick_win": "Win",
 }
+
+
+def _searched_state():
+    citations = score_citations("https://example.com", {"best widget maker": 0}, WEB_SEARCHES)
+    return _base_state(
+        web_search=True, country="GB", web_searches=WEB_SEARCHES, citations=citations,
+        found_in_search=score_found("https://example.com", citations["cited"], WEB_SEARCHES),
+    )
 
 
 def test_report_returns_a_draft_and_no_pdf(monkeypatch):
@@ -214,17 +222,27 @@ def test_report_prompt_has_the_citation_data_only_when_web_search_was_on(monkeyp
     report(_base_state())
     assert "cited" not in structured_llm.invoke.call_args.args[0][1]["content"]
 
-    state = _base_state(web_search=True, country="GB", web_searches=WEB_SEARCHES, citations=score_citations(
-        "https://example.com", {"best widget maker": 0}, WEB_SEARCHES,
-    ))
+    state = _searched_state()
     result = report(state)
 
     user = structured_llm.invoke.call_args.args[0][1]["content"]
     assert json.dumps(citation_evidence(state)) in user
     assert '"business_website_cited_in_percent_of_answers": 100.0' in user
     assert '"country_search_results_were_localised_to": "GB"' in user
-    assert "citations are not part of the overall score" in user
+    assert "only mentions are part of the overall score" in user
     assert result["overall_score"] == 5  # cited in every answer, but still 0 visibility points
+
+
+def test_report_is_told_not_to_suggest_outreach_to_competitors_only_when_web_search_was_on(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    report(_searched_state())
+    system = structured_llm.invoke.call_args.args[0][0]["content"]
+    assert "Cited websites may belong to competitors" in system
+    assert "Never suggest outreach to, or partnerships with, a competitor's website" in system
+
+    report(_base_state())
+    assert "outreach" not in structured_llm.invoke.call_args.args[0][0]["content"]
 
 
 def test_the_limits_say_what_web_search_answers_cannot_show():
@@ -235,13 +253,14 @@ def test_the_limits_say_what_web_search_answers_cannot_show():
     assert "model-x, through the Claude API with web search on" in limits
     assert "Results can change from day to day" in limits
     assert "not why it was chosen" in limits
+    assert "can't show why a website wasn't found" in limits
     assert "training data" not in limits
 
 
 def test_report_prompt_contains_every_shared_limit(monkeypatch):
     structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
 
-    report(_base_state(web_search=True))
+    report(_searched_state())
 
     user = structured_llm.invoke.call_args.args[0][1]["content"]
     for limit in audit_limits(VISIBILITY_MODEL, True):

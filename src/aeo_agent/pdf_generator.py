@@ -20,7 +20,7 @@ from citations import domain, is_on_site
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 REPORTS_DIR = Path(__file__).parent.parent.parent / "reports"
-MAX_DOMAINS = 8  # the most that fit on the page if every name is long
+MAX_DOMAINS = 7  # the most that fit on the page if every name is long
 
 
 def generate_pdf(
@@ -41,13 +41,14 @@ def generate_pdf(
     web_search: bool,
     country: Optional[str],
     citations: Optional[dict],
+    found_in_search: Optional[dict],
     audit_date: str,
 ) -> str:
     """
     Render the Jinja2 HTML template and write a PDF. Returns the output file path.
     audit_date is in ISO 8601 format. It can be earlier than today: the PDF may be
-    created days after the audit. citations is None if web search was off, and the
-    page about them is then left out.
+    created days after the audit. citations and found_in_search are None if web search
+    was off, and the page about them is then left out.
     """
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -68,6 +69,7 @@ def generate_pdf(
             "country": country or "not set",
             "searched_count": query_count - len(citations["answered_without_searching"]),
             "site": domain(input_url),
+            "found_rate": round(found_in_search["prospect_found_rate"]),
             "citation_rate": round(citations["prospect_citation_rate"]),
             "domains": [
                 (item["domain"], item["questions"], round(item["questions"] / query_count * 100),

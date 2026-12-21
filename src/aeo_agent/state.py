@@ -35,6 +35,7 @@ class AgentState(TypedDict):
     raw_answers: Dict[str, str]
     web_searches: Dict[str, Dict[str, Any]]  # for each question: what was searched for, found and cited
     citations: Optional[Dict[str, Any]]  # which websites the answers cite, or None if web search was off
+    found_in_search: Optional[Dict[str, Any]]  # whether searches returned the prospect's site, or None if web search was off
     visibility_model: str
 
     # Report Agent
@@ -79,6 +80,7 @@ def initial_state(
         "raw_answers": {},
         "web_searches": {},
         "citations": None,
+        "found_in_search": None,
         "visibility_model": "",
         "raw_html": None,
         "overall_score": 0,

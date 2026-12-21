@@ -27,6 +27,7 @@ def render_pdf(state: AgentState) -> AgentState:
             web_search=state["web_search"],
             country=state["country"],
             citations=state["citations"],
+            found_in_search=state["found_in_search"],
             audit_date=state["audit_date"],
         )
     except Exception as e:

@@ -363,6 +363,12 @@ def test_citations_are_saved_with_the_scores_but_do_not_change_the_overall_score
         "prospect_pages": [{"url": UK_PAGE, "questions": 1, "under_audited_path": True}],
         "cited_domains": [{"domain": "gov.uk", "questions": 2}, {"domain": "quickbooks.intuit.com", "questions": 1}],
     }
+    assert scores["found_in_search"] == {
+        "prospect_found_rate": 100.0,
+        "found": {"q1": 1, "q2": 1},
+        "found_not_cited": ["q2"],
+        "searched_not_found": [],
+    }
     assert scores["mentioned"] == {"q1": 0, "q2": 1}
     assert scores["overall_score"] == 8  # 1 (llms) + 3 (schema) + 2 (robots) + 50% of 4 (mentions only)
 
@@ -374,7 +380,11 @@ def test_rescore_recalculates_citations_without_calling_any_api(searched, monkey
 
     assert audit.main(["rescore", str(searched)]) == 0
     output = capsys.readouterr().out
-    assert "Answers that cite quickbooks.intuit.com or a subdomain of it: 50.0%" in output
+    assert "The site is quickbooks.intuit.com and its subdomains." in output
+    assert "Answers whose searches found it: 100.0%" in output
+    assert "Answers that cite it: 50.0%" in output
+    assert "Searched, but the site wasn't found: none" in output
+    assert "Found but not cited: 1\n  q2" in output
     assert "Mentioned but not cited: 1\n  q2" in output
     assert "Cited but not mentioned: 1\n  q1" in output
     assert f"{UK_PAGE} (under the audited path, answers: 1)" in output
@@ -386,8 +396,33 @@ def test_rescore_recalculates_citations_without_calling_any_api(searched, monkey
     searched.write_text(json.dumps(saved))
     audit.main(["rescore", str(searched)])
     output = capsys.readouterr().out
-    assert "or a subdomain of it: 0.0%" in output
+    assert "Answers that cite it: 0.0%" in output
     assert "Changed." in output
+
+
+def test_an_audit_saved_before_found_in_search_was_added_shows_it_and_can_be_approved(searched, person, capsys):
+    saved = _read(searched)
+    del saved["scores"]["found_in_search"]
+    searched.write_text(json.dumps(saved))
+
+    audit.main(["rescore", str(searched)])
+    output = capsys.readouterr().out
+    assert "Answers whose searches found it: 100.0%" in output
+    assert "Same as the saved scores." in output
+
+    assert person(searched, "approve", "Fine") == 0
+    assert "Answers whose searches found it: 100.0%" in capsys.readouterr().out
+    assert render_pdf_module.generate_pdf.call_args.kwargs["found_in_search"]["prospect_found_rate"] == 100.0
+
+
+def test_approval_is_blocked_if_the_searches_saved_with_an_audit_no_longer_match(searched, person, capsys):
+    saved = _read(searched)
+    saved["web_searches"]["q1"]["found"] = []
+    searched.write_text(json.dumps(saved))
+
+    assert person(searched, "approve") == 1
+
+    assert "the text is out of date" in capsys.readouterr().out
 
 
 def test_the_saved_audit_gives_the_same_citation_evidence_and_pdf_as_the_live_one(pipeline, monkeypatch, tmp_path):
@@ -423,7 +458,7 @@ def test_review_shows_the_citations_and_the_answers_that_did_not_search(pipeline
     person(path)
 
     output = capsys.readouterr().out
-    assert "or a subdomain of it: 50.0%" in output
+    assert "Answers that cite it: 50.0%" in output
     assert "Answered without searching the web: 1\n  q2" in output
     assert "  1  quickbooks.intuit.com" in output
     assert "asked directly with web search on (GB)" in output

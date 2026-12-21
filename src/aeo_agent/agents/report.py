@@ -39,6 +39,11 @@ Follow these rules in every field:
 """
 
 
+# Added to the rules when web search was on
+CITED_SITE_RULE = """- Cited websites may belong to competitors, including ones that aren't in the competitor list. Never suggest outreach to, or partnerships with, a competitor's website.
+"""
+
+
 def score_breakdown(llms_txt, llms_full_text, schema, robots_txt, prospect_visibility_score, blocked_ai_crawlers=0):
     """
     This function calculates the two parts of the score from the outputs of the Technical Audit & Visbility analysis
@@ -168,6 +173,7 @@ def report(state:AgentState) -> AgentState:
                 Please analyse the data and produce a report based on the prospect's current optimisation levels and potential improvements.
                 """
                 + REPORT_RULES
+                + (CITED_SITE_RULE if state['web_search'] else "")
             )
         
         user_prompt = build_user_prompt(state, overall_score, *score_breakdown(*inputs))

@@ -16,7 +16,7 @@ def render(monkeypatch, tmp_path):
     monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
 
     def _render(prospect_visibility, business_name="Acme Co", input_url="https://example.com", web_search=False,
-                audit_date="2026-12-21T11:27:51+00:00", overall_score=5, found=True, country=None, citations=None):
+                audit_date="2026-12-21T11:27:51+00:00", overall_score=5, found=True, country=None, citations=None, found_rate=50.0):
         pdf_generator.generate_pdf(
             business_name=business_name,
             input_url=input_url,
@@ -35,6 +35,7 @@ def render(monkeypatch, tmp_path):
             web_search=web_search,
             country=country,
             citations=citations,
+            found_in_search={"prospect_found_rate": found_rate} if citations else None,
             audit_date=audit_date,
         )
         return html.call_args.kwargs["string"]
@@ -158,13 +159,15 @@ def test_pdf_says_robots_txt_does_not_block_the_whole_site_rather_than_allowed(r
 def test_pdf_has_a_page_about_citations_when_web_search_was_on(render):
     html = render(
         VISIBILITY, input_url="https://www.acme.com/uk/", web_search=True, country="GB",
-        citations=_citations(("widget.com", 3), ("shop.acme.com", 1), ("notacme.com", 1)),
+        citations=_citations(("widget.com", 3), ("shop.acme.com", 1), ("notacme.com", 1)), found_rate=75.0,
     )
 
     assert '<div class="stat__value">GB</div>' in html
     assert '<div class="stat__value">3 of 4</div>' in html  # answers that used web search
     assert '<div class="stat__value">25%</div>' in html
-    assert "of answers cited acme.com. This is separate from mentions" in html
+    assert "The audited site is acme.com and its subdomains. Neither percentage is part of the overall score." in html
+    assert '<div class="stat__value">75%</div>' in html
+    assert "of answers found the audited site in a search" in html
     assert '<span class="bar__name">widget.com</span><span class="bar__pct">3 of 4 answers</span>' in html
     # Only the prospect's own site is highlighted: its row here and its visibility bar on page 1
     assert html.count('<div class="bar bar--self">') == 2
@@ -203,11 +206,15 @@ def test_citations_page_text_stays_inside_the_page(render):
     assert len(pages) == 3
     lines = _lines(pages[1])
     drawn = "".join(line.text for line in lines).replace(" ", "")
-    assert f"7.{long}.co.uk" in drawn and f"8.{long}.co.uk" not in drawn
-    assert "8OF15SHOWN" in drawn
+    assert f"6.{long}.co.uk" in drawn and f"7.{long}.co.uk" not in drawn
+    assert "7OF15SHOWN" in drawn
     assert [line.text for line in lines if line.position_x + line.width > pages[1].width] == []
     # The footer is fixed to the bottom of the page, so the rest must end above it
     footer_top = min(line.position_y for line in lines if "CONFIDENTIAL" in line.text)
     content = [line for line in lines if line.position_y < footer_top]
-    assert "not why it was chosen." in " ".join(line.text for line in content)
+    assert "found in a search." in " ".join(line.text for line in content)
     assert max(line.position_y + line.height for line in content) < footer_top
+    [limits] = [
+        box for box in pages[1]._page_box.descendants() if box.element is not None and box.element.get("class") == "insight"
+    ]
+    assert limits.position_y + limits.margin_height() < footer_top  # the shaded box as well as its text

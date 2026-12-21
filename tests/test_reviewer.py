@@ -5,7 +5,7 @@ import pytest
 from agents import reviewer as reviewer_module
 from agents.reviewer import ReviewOutput, build_evidence, flagged_claims, reviewer, unchecked_text
 from audit_limits import audit_limits
-from citations import citation_evidence, score_citations
+from citations import citation_evidence, score_citations, score_found
 
 DRAFT = {
     "high_level_summary": 'Acme was named in 1 of 2 answers, including "best widget maker".',
@@ -134,12 +134,16 @@ def test_the_reviewer_sees_all_the_evidence_and_the_draft(model):
 
 def test_the_reviewer_gets_the_same_citation_data_as_the_report(model):
     questions = ["best widget maker", "widget repairs"]
-    searches = {question: {"status": "searched", "citations": [
-        {"url": "https://www.widget.com/a", "title": "Title", "cited_text": "Quote"},
-    ]} for question in questions}
-    state = _state(web_search=True, country="GB", web_searches=searches, citations=score_citations(
-        "https://example.com", {question: 1 for question in questions}, searches,
-    ))
+    searches = {question: {
+        "status": "searched",
+        "found": [{"url": "https://example.com/widgets", "title": "Title"}],
+        "citations": [{"url": "https://www.widget.com/a", "title": "Title", "cited_text": "Quote"}],
+    } for question in questions}
+    citations = score_citations("https://example.com", {question: 1 for question in questions}, searches)
+    state = _state(
+        web_search=True, country="GB", web_searches=searches, citations=citations,
+        found_in_search=score_found("https://example.com", citations["cited"], searches),
+    )
 
     assert build_evidence(state)["websites_cited_in_the_answers"] == citation_evidence(state)
     assert "websites_cited_in_the_answers" not in build_evidence(_state())
@@ -147,6 +151,7 @@ def test_the_reviewer_gets_the_same_citation_data_as_the_report(model):
     reviewer(state)
     user = model.invoke.call_args.args[0][1]["content"]
     assert '"widget.com": 2' in user
+    assert '"business_website_found_in_search_for_percent_of_answers": 100.0' in user
     for limit in audit_limits("model-x", True):
         assert limit in user
 

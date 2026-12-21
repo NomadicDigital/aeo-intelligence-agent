@@ -138,6 +138,7 @@ With web search on:
 - **Claude decides whether to search.** The question is sent exactly as written, with no instruction to search, no brand name and no list of preferred sites. Each question is recorded as searched, answered without searching, or failed.
 - **A question fails** if every search returned an error or the answer wasn't finished. It is left out of the percentages, not counted as "not mentioned".
 - **A citation counts for the prospect** if it links to the audited hostname or a subdomain of it. For `quickbooks.intuit.com`, that excludes `turbotax.intuit.com`. Pages that a search found but the answer didn't cite aren't counted.
+- **Found in search is counted separately.** A site that was found but not cited is a different problem from one that no search returned. Neither changes the score, and the audit can't show the reason for either.
 - **A citation shows which source was used, not why it was chosen.**
 
 ---
@@ -174,7 +175,7 @@ src/aeo_agent/
 ├── audit.py                    # Local command: run, approve and re-score audits
 ├── audit_limits.py             # What the audit didn't measure, shared by report and reviewer
 ├── brand_matching.py           # Whole-word brand and alias matching
-├── citations.py                # Which websites the answers cite, matched by domain
+├── citations.py                # Which websites the answers cite, and whether search found the prospect's
 ├── graph.py                    # LangGraph pipeline definition
 ├── main.py                     # FastAPI entry point, auth, CORS
 ├── pdf_generator.py            # WeasyPrint rendering

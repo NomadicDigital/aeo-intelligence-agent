@@ -25,7 +25,7 @@ from agents.render_pdf import render_pdf
 from agents.report import ReportOutput, calculate_score
 from agents.reviewer import REVIEW_MODEL, draft_fields, flagged_claims, format_draft, reviewer, unchecked_text
 from agents.visibility_analysis import score_answers
-from citations import domain, score_citations
+from citations import domain, score_citations, score_found
 from graph import local_app
 from state import initial_state
 
@@ -48,7 +48,7 @@ def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
     """
     Scores a saved audit from its raw answers, with the same code as a live run
     and no API calls. The scores are None if every question failed. Citations are
-    only added if web search was on, so the scores of older audits still match.
+    and search results are only added if web search was on.
     """
     visibility = score_answers(
         audit["business_name"],
@@ -78,7 +78,21 @@ def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
     }
     if audit["web_search"]:
         scores["citations"] = score_citations(audit["url"], mentioned, audit["web_searches"])
+        scores["found_in_search"] = score_found(audit["url"], scores["citations"]["cited"], audit["web_searches"])
     return scores
+
+
+def saved_scores(audit: Dict[str, Any]) -> Dict[str, Any]:
+    """The scores saved with an audit, plus any measurement that was added to the code since."""
+    return {**score_audit(audit), **audit["scores"]}
+
+
+def scores_changed(audit: Dict[str, Any]) -> bool:
+    """
+    True if the current code gives any saved score a different value. A measurement
+    that didn't exist when the audit was saved isn't a change: the draft can't be about it.
+    """
+    return saved_scores(audit) != score_audit(audit)
 
 
 def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -125,7 +139,7 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
 def state_from_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
     """The reverse of build_audit, so the reviewer and render_pdf work the same on a saved audit as on a live one."""
     technical = audit["technical_audit"]
-    scores = audit["scores"]
+    scores = saved_scores(audit)
     return {
         "input_url": audit["url"],
         "audit_date": audit["date"],
@@ -152,6 +166,7 @@ def state_from_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
         "raw_answers": audit["answers"],
         "web_searches": audit.get("web_searches", {}),  # not in audits saved before web search was added
         "citations": scores.get("citations"),
+        "found_in_search": scores.get("found_in_search"),
         "visibility_model": audit["model"],
         "web_search": audit["web_search"],
         "country": audit.get("country"),
@@ -192,15 +207,22 @@ def percent(value: Optional[float]) -> str:
     return "not measured" if value is None else f"{value:.1f}%"
 
 
-def print_citations(audit: Dict[str, Any], citations: Dict[str, Any]) -> None:
-    """Shows which websites the answers cite. A mention is the brand's name in an answer; a citation is a link."""
+def print_citations(audit: Dict[str, Any], citations: Dict[str, Any], found: Dict[str, Any]) -> None:
+    """
+    Shows whether searches found the prospect's site and which websites the answers
+    cite. A mention is the brand's name in an answer; a citation is a link.
+    """
     def questions(title, items):
         print(f"{title}: {len(items) or 'none'}")
         for question in items:
             print(f"  {question}")
 
-    print(f"\nAnswers that cite {domain(audit['url'])} or a subdomain of it: {percent(citations['prospect_citation_rate'])}")
+    print(f"\nThe site is {domain(audit['url'])} and its subdomains.")
+    print(f"Answers whose searches found it: {percent(found['prospect_found_rate'])}")
+    print(f"Answers that cite it: {percent(citations['prospect_citation_rate'])}")
     questions("Answered without searching the web", citations["answered_without_searching"])
+    questions("Searched, but the site wasn't found", found["searched_not_found"])
+    questions("Found but not cited", found["found_not_cited"])
     questions("Mentioned but not cited", citations["mentioned_not_cited"])
     questions("Cited but not mentioned", citations["cited_not_mentioned"])
     print(f"Pages it was cited for: {len(citations['prospect_pages']) or 'none'}")
@@ -222,7 +244,7 @@ def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
     for name, score in scores["competitor_visibility"].items():
         print(f"  {name}: {percent(score)}")
     if "citations" in scores:
-        print_citations(audit, scores["citations"])
+        print_citations(audit, scores["citations"], scores["found_in_search"])
 
 
 def print_review(review: Dict[str, Any]) -> None:
@@ -253,7 +275,7 @@ def print_for_decision(audit: Dict[str, Any]) -> None:
         print(f"\n--- {text} ---\n")
 
     heading("AUDIT")
-    print_scores(audit, audit["scores"])
+    print_scores(audit, saved_scores(audit))
     if scores_changed(audit):
         print(SCORES_CHANGED)
     heading("DRAFT" if audit["draft"] == audit["original_draft"] else "DRAFT (EDITED)")
@@ -284,10 +306,6 @@ SCORES_CHANGED = (
 
 class EditedDraft(ReportOutput, extra="forbid"):
     """The same fields as the model's draft. There is no score field, and adding one is an error."""
-
-
-def scores_changed(audit: Dict[str, Any]) -> bool:
-    return score_audit(audit) != audit["scores"]
 
 
 def discard_old_review(audit: Dict[str, Any]) -> None:
@@ -486,7 +504,7 @@ def rescore(path) -> int:
     audit = read_audit(path)
     scores = score_audit(audit)
     print_scores(audit, scores)
-    if scores == audit["scores"]:
+    if not scores_changed(audit):
         print("Same as the saved scores.")
     else:
         print(f"Changed. Saved scores were: {json.dumps(audit['scores'], ensure_ascii=False)}")

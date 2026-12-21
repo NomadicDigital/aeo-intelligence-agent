@@ -1,7 +1,7 @@
 """
-Works out which websites the answers cite, from the searches saved with an audit. It
-calls no API, so saved audits can be re-scored. Citations are kept apart from mentions
-and from the overall score, and only pages cited in an answer count, not every page found.
+Works out which websites the answers cite, and whether the searches found the prospect's
+site at all, from the searches saved with an audit. It calls no API, so saved audits can be
+re-scored. Both are kept apart from mentions and from the overall score.
 """
 from collections import Counter
 from typing import Any, Dict, Optional
@@ -66,26 +66,54 @@ def score_citations(site_url: str, mentioned: Dict[str, int], web_searches: Dict
     }
 
 
+def score_found(site_url: str, cited: Dict[str, int], web_searches: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Counts the answered questions, which are the keys of `cited`, whose search results
+    included the prospect's site. A site that was found but not cited is a different
+    problem from one that was never found. A question that was answered without
+    searching is in neither list.
+    """
+    found = {
+        question: int(any(is_on_site(page["url"], site_url) for page in web_searches[question]["found"]))
+        for question in cited
+    }
+    return {
+        "prospect_found_rate": sum(found.values()) / len(found) * 100 if found else None,
+        "found": found,
+        "found_not_cited": [question for question in found if found[question] and not cited[question]],
+        "searched_not_found": [
+            question for question in found
+            if not found[question] and web_searches[question]["status"] != NOT_SEARCHED
+        ],
+    }
+
+
 def citation_evidence(state) -> Optional[Dict[str, Any]]:
     """
-    The citation results as the report model and the reviewer both see them, so claims
+    The citation and search results as the report model and the reviewer both see them, so claims
     are checked against the data they were written from. None if web search was off.
     """
     citations = state.get("citations")
     if citations is None:
         return None
+    found = state["found_in_search"]
     answers = len(citations["cited"])
     not_searched = citations["answered_without_searching"]
     return {
         "what_this_is": (
-            "A citation is a link to a website in an answer. A mention is the business's name in an answer. They are "
-            "counted separately, and citations are not part of the overall score."
+            "A mention is the business's name in an answer. A citation is a link to a website in an answer. A website "
+            "was found if a search returned it, whether or not the answer cited it. The three are counted separately, "
+            "and only mentions are part of the overall score."
         ),
         "country_search_results_were_localised_to": state["country"],
         "answers": answers,
         "answers_that_used_web_search": answers - len(not_searched),
         "answers_written_without_searching": not_searched,
         "business_website": domain(state["input_url"]),
+        "business_website_found_in_search_for_percent_of_answers": found["prospect_found_rate"],
+        "business_website_found_in_search_for_each_answer": found["found"],
+        "business_website_found_but_not_cited": found["found_not_cited"],
+        "searched_but_business_website_not_found": found["searched_not_found"],
         "business_website_cited_in_percent_of_answers": citations["prospect_citation_rate"],
         "business_website_cited_in_each_answer": citations["cited"],
         "business_mentioned_but_website_not_cited": citations["mentioned_not_cited"],
