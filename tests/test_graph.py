@@ -1,7 +1,12 @@
+import pytest
+
 from graph import build_graph
 
 
-def _build_stub_graph(call_log):
+DRAFT = {"high_level_summary": "Summary", "key_improvements": [], "visibility_insight": "", "quick_win": ""}
+
+
+def _build_stub_graph(call_log, draft=DRAFT, local=False):
     """
     Builds the real graph from graph.py with stub nodes, so the fan-out/fan-in
     topology can be asserted without touching any external API.
@@ -20,13 +25,24 @@ def _build_stub_graph(call_log):
 
     def stub_report(state):
         call_log.append("report")
-        return {"overall_score": 5}
+        return {"overall_score": 5, "draft": draft}
+
+    def stub_reviewer(state):
+        call_log.append("reviewer")
+        return {"review": {"status": "reviewed"}}
+
+    def stub_render_pdf(state):
+        call_log.append("render_pdf")
+        return {"pdf_path": "report.pdf"}
 
     return build_graph(
+        local=local,
         research_node=stub_research,
         technical_audit_node=stub_technical_audit,
         visibility_analysis_node=stub_visibility_analysis,
         report_node=stub_report,
+        reviewer_node=stub_reviewer,
+        render_pdf_node=stub_render_pdf,
     )
 
 
@@ -47,34 +63,45 @@ def _base_state(**overrides):
         "prospect_visibility": {},
         "competitor_visibility": {},
         "overall_score": 0,
-        "high_level_summary": "",
-        "key_improvements": [],
-        "visibility_insight": "",
-        "quick_win": "",
+        "draft": None,
+        "review": None,
         "pdf_path": "",
     }
     state.update(overrides)
     return state
 
 
-def test_successful_research_fans_out_to_both_analysis_nodes_and_joins_once():
+@pytest.mark.parametrize("local, after_the_draft", [
+    (False, ["render_pdf"]),  # the API has no reviewer
+    (True, ["reviewer"]),  # a local audit has no PDF until a person approves it
+])
+def test_each_node_runs_exactly_once(local, after_the_draft):
     call_log = []
-    app = _build_stub_graph(call_log)
 
-    app.invoke(_base_state())
+    _build_stub_graph(call_log, local=local).invoke(_base_state())
 
-    assert call_log.count("technical_audit") == 1
-    assert call_log.count("visibility_analysis") == 1
-    assert call_log.count("report") == 1
-    assert call_log[-1] == "report"
+    # The two analysis nodes run in parallel, so either can come first
+    assert call_log[0] == "research"
+    assert sorted(call_log[1:3]) == ["technical_audit", "visibility_analysis"]
+    assert call_log[3:] == ["report", *after_the_draft]
 
 
 def test_failed_research_skips_straight_to_report():
     call_log = []
-    app = _build_stub_graph(call_log)
+    app = _build_stub_graph(call_log, draft=None)
 
     app.invoke(_base_state(business_name=""))
 
     assert "technical_audit" not in call_log
     assert "visibility_analysis" not in call_log
     assert call_log.count("report") == 1
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_nothing_runs_after_the_report_without_a_draft(local):
+    call_log = []
+
+    result = _build_stub_graph(call_log, draft=None, local=local).invoke(_base_state())
+
+    assert call_log[-1] == "report"
+    assert result["pdf_path"] == ""

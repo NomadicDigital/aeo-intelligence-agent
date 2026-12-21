@@ -38,6 +38,9 @@ def test_visibility_analysis_scores_prospect_and_competitor_mentions(monkeypatch
     }
     assert result["competitor_visibility"]["Widget Corp"] == 50.0
     assert "errors" not in result
+    # How it was measured is recorded with the results
+    assert result["visibility_model"] == visibility_module.VISIBILITY_MODEL
+    assert result["web_search"] is visibility_module.WEB_SEARCH
 
 
 def test_visibility_analysis_counts_aliases_and_ignores_partial_words(monkeypatch):

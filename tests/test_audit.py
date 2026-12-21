@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -7,12 +8,18 @@ from fastapi.testclient import TestClient
 
 import audit
 import main as api
+import pdf_generator
+from agents import render_pdf as render_pdf_module
 from agents import report as report_module
 from agents import research as research_module
+from agents import reviewer as reviewer_module
 from agents import technical_audit as technical_module
 from agents import visibility_analysis as visibility_module
 from agents.report import ReportOutput
+from agents.render_pdf import render_pdf
 from agents.research import ResearchExtraction
+from agents.reviewer import ReviewOutput, build_evidence
+from state import initial_state
 
 URL = "https://quickbooks.intuit.com/uk/"
 QUESTIONS_FILE = Path(__file__).parent.parent / "questions" / "quickbooks_uk.txt"
@@ -42,14 +49,19 @@ def pipeline(monkeypatch, tmp_path):
         core_queries=["generated question"],
     )))
     monkeypatch.setattr(report_module, "ChatAnthropic", structured_model(ReportOutput(
-        key_improvements=[], high_level_summary="Summary", visibility_insight="Insight", quick_win="Win",
+        key_improvements=[{"title": "First", "description": "One"}, {"title": "Second", "description": "Two"}],
+        high_level_summary="Summary", visibility_insight="Insight", quick_win="Win",
     )))
+    monkeypatch.setattr(reviewer_module, "ChatAnthropic", structured_model(ReviewOutput(claims=[
+        {"quote": "Summary", "evidence": "Matches the score", "verdict": "supported"},
+        {"quote": "Win", "evidence": "Nothing shows this", "verdict": "unsupported"},
+    ])))
     robots = MagicMock(status_code=200, text="User-agent: *\nDisallow: /cart/\n")
     monkeypatch.setattr(technical_module.requests, "get", MagicMock(return_value=robots))
 
     pdf_path = tmp_path / "report.pdf"
     pdf_path.write_bytes(b"%PDF-1.4")
-    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(return_value=str(pdf_path)))
+    monkeypatch.setattr(render_pdf_module, "generate_pdf", MagicMock(return_value=str(pdf_path)))
     monkeypatch.setattr(audit, "OUTPUTS_DIR", tmp_path / "outputs")
     monkeypatch.setattr(api, "API_KEY", None)
 
@@ -76,12 +88,27 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
 
     [saved] = _saved_audits()
     assert saved.pop("date")
+    draft = {
+        "high_level_summary": "Summary",
+        "key_improvements": [{"title": "First", "description": "One"}, {"title": "Second", "description": "Two"}],
+        "visibility_insight": "Insight",
+        "quick_win": "Win",
+    }
+    review = saved.pop("review")
+    assert review["status"] == "reviewed"
+    assert review["reviewed_draft"] == draft
     assert saved == {
+        "status": "pending",
+        "decision": None,
+        "errors": ["LLM response failed for query: q3: rate limited"],
+        "original_draft": draft,
+        "draft": draft,
         "url": URL,
         "model": visibility_module.VISIBILITY_MODEL,
         "web_search": False,
         "business_name": "Intuit QuickBooks",
         "brand_aliases": ["QuickBooks"],
+        "description": "Accounting software",
         "competitors": ["Xero", "Sage"],
         "questions": ["q1", "q2", "q3"],
         "answers": {"q1": "Try QuickBooks or Xero.", "q2": "Try Xero."},
@@ -92,6 +119,9 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
             "schema": True,
             "robots_txt": True,
             "blocked_ai_crawlers": [],
+            "allowed_ai_crawlers": technical_module.AI_CRAWLERS,
+            "unmentioned_ai_crawlers": [],
+            "schema_types": ["Organization"],
         },
         "scores": {
             "overall_score": 8,  # 1 (llms) + 3 (schema) + 2 (robots) + 50% of 4 (visibility)
@@ -100,8 +130,26 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
             "mentioned": {"q1": 1, "q2": 0},
         },
     }
-    # The PDF shows the same score as the saved audit
-    assert report_module.generate_pdf.call_args.kwargs["overall_score"] == 8
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+def test_run_shows_the_flagged_claims(pipeline, capsys):
+    audit.main(["run", URL])
+
+    output = capsys.readouterr().out
+    assert "checked 2 claims and flagged 1" in output
+    assert 'UNSUPPORTED: "Win"' in output
+    assert '"Summary"' not in output
+    # Two titles, two descriptions and the visibility insight aren't quoted
+    assert "Parts of the draft the reviewer didn't check: 5." in output
+
+
+def test_run_says_when_the_draft_was_not_reviewed(pipeline, capsys):
+    reviewer_module.ChatAnthropic.side_effect = RuntimeError("overloaded")
+
+    audit.main(["run", URL])
+
+    assert "NOT REVIEWED: overloaded" in capsys.readouterr().out
 
 
 def test_run_uses_the_generated_questions_by_default(pipeline):
@@ -161,6 +209,7 @@ def test_api_returns_a_pdf_and_saves_no_audit(pipeline):
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/pdf"
     assert not audit.OUTPUTS_DIR.exists()
+    reviewer_module.ChatAnthropic.assert_not_called()
 
 
 def test_api_returns_422_when_every_question_fails(pipeline):
@@ -170,6 +219,25 @@ def test_api_returns_422_when_every_question_fails(pipeline):
 
     assert response.status_code == 422
     assert "visibility could not be measured" in response.json()["detail"]
+
+
+def test_api_returns_422_when_the_draft_cannot_be_written(pipeline):
+    structured_llm = report_module.ChatAnthropic.return_value.with_structured_output.return_value
+    structured_llm.invoke.side_effect = RuntimeError("overloaded")
+
+    response = TestClient(api.app).post("/generate_report", json={"url": URL})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Report LLM response failed: overloaded"
+
+
+def test_api_returns_422_when_the_pdf_cannot_be_created(pipeline):
+    render_pdf_module.generate_pdf.side_effect = RuntimeError("weasyprint failed")
+
+    response = TestClient(api.app).post("/generate_report", json={"url": URL})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "PDF generation failed: weasyprint failed"
 
 
 def test_load_questions_rejects_an_empty_file(tmp_path):
@@ -185,3 +253,371 @@ def test_quickbooks_uk_questions_are_non_branded():
 
     assert len(questions) == 8
     assert not any(name in " ".join(questions).lower() for name in ("quickbooks", "intuit"))
+
+
+# --------------------------------------------------
+# review: approve, edit or reject
+# --------------------------------------------------
+
+@pytest.fixture
+def pending(pipeline, capsys):
+    """The path of a saved audit that is waiting for a decision, with one flagged claim ("Win")."""
+    assert audit.main(["run", URL]) == 0
+    capsys.readouterr()
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    return path
+
+
+@pytest.fixture
+def person(monkeypatch):
+    """Runs the review command as a person who types the given answers. Running out of answers is Ctrl+C."""
+    def _review(path, *answers):
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+        monkeypatch.setattr("builtins.input", MagicMock(side_effect=[*answers, KeyboardInterrupt]))
+        return audit.main(["review", str(path)])
+    return _review
+
+
+@pytest.fixture
+def editor(monkeypatch):
+    """Replaces the text editor. Each function given changes the draft the way one editing session would."""
+    def _set(*changes):
+        remaining = list(changes)
+
+        def run(command, check):
+            file = Path(command[-1])
+            draft = json.loads(file.read_text())
+            remaining.pop(0)(draft)
+            file.write_text(json.dumps(draft))
+        monkeypatch.setattr(audit.subprocess, "run", run)
+    return _set
+
+
+def _read(path):
+    return json.loads(path.read_text())
+
+
+def _change(path, **fields):
+    path.write_text(json.dumps({**_read(path), **fields}))
+
+
+def _review_model():
+    return reviewer_module.ChatAnthropic.return_value.with_structured_output.return_value
+
+
+def _claims_all_supported():
+    _review_model().invoke.return_value = ReviewOutput(
+        claims=[{"quote": "Insight", "evidence": "Matches", "verdict": "supported"}]
+    )
+
+
+def test_a_saved_audit_gives_the_same_evidence_and_pdf_as_a_live_one(pipeline, monkeypatch, tmp_path):
+    pipeline.invoke.side_effect = [MagicMock(content="Try QuickBooks."), RuntimeError("rate limited")]
+    live = audit.local_app.invoke(initial_state(URL, ["q1", "q2"]))
+    saved = audit.state_from_audit(json.loads(json.dumps(audit.build_audit(live))))
+
+    assert build_evidence(saved) == build_evidence(live)
+
+    html = MagicMock()
+    monkeypatch.setattr(pdf_generator, "HTML", html)
+    monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(render_pdf_module, "generate_pdf", pdf_generator.generate_pdf)
+    assert "pdf_path" in render_pdf(live)
+    assert "pdf_path" in render_pdf(saved)
+    from_live, from_saved = [call.kwargs["string"] for call in html.call_args_list]
+    assert from_saved == from_live
+
+
+def test_review_shows_the_draft_the_flags_and_what_the_reviewer_cannot_check(pipeline, person, capsys):
+    pipeline.invoke.side_effect = [MagicMock(content="Try QuickBooks."), RuntimeError("rate limited")]
+    audit.save_audit(audit.build_audit(audit.local_app.invoke(initial_state(URL, ["q1", "q2"]))))
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    assert person(path) == 1  # Ctrl+C at the first question
+
+    output = capsys.readouterr().out
+    for expected in (
+        "Summary:\nSummary",
+        'UNSUPPORTED: "Win"',
+        "Brand name: Intuit QuickBooks",
+        "Also counted as the brand: QuickBooks",
+        "Competitors: Xero, Sage",
+        "Failed questions: 1\n  q2 (rate limited)",
+        f"Model: {visibility_module.VISIBILITY_MODEL}, asked directly with web search off",
+        "still pending",
+    ):
+        assert expected in output
+    assert _read(path)["status"] == "pending"
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+def test_review_shows_unchecked_text_without_changing_the_file_or_blocking_approval(pending, person, capsys):
+    before = pending.read_text()
+
+    person(pending)
+
+    output = capsys.readouterr().out
+    section = output[output.index("NOT CHECKED BY THE REVIEWER"):output.index("CHECK THESE YOURSELF")]
+    assert 'Visibility insight: "Insight"' in section
+    assert 'Change 1 title: "First"' in section
+    assert '"Win"' not in section
+    assert pending.read_text() == before
+
+    assert person(pending, "approve", "Fine") == 0
+
+
+def test_an_unreviewed_draft_has_no_unchecked_section(pipeline, person, capsys):
+    _review_model().invoke.side_effect = RuntimeError("overloaded")
+    audit.main(["run", URL])
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    person(path)
+
+    output = capsys.readouterr().out
+    assert "NOT REVIEWED: overloaded" in output
+    assert "NOT CHECKED BY THE REVIEWER" not in output
+    assert "didn't check" not in output
+
+
+def test_approving_a_flagged_draft_needs_a_reason_and_creates_the_pdf(pending, person):
+    before = _read(pending)
+
+    # An empty reason is asked for again
+    assert person(pending, "approve", "  ", "I checked it by hand") == 0
+
+    saved = _read(pending)
+    assert saved["status"] == "approved"
+    decision = saved["decision"]
+    assert decision.pop("time")
+    assert decision == {
+        "outcome": "approved",
+        "reason": "I checked it by hand",
+        "pdf_path": render_pdf_module.generate_pdf.return_value,
+    }
+    assert saved["original_draft"] == saved["draft"] == before["draft"]
+    kwargs = render_pdf_module.generate_pdf.call_args.kwargs
+    assert kwargs["overall_score"] == before["scores"]["overall_score"]
+    assert kwargs["audit_date"] == before["date"]
+
+
+def test_approving_a_draft_with_no_flags_needs_no_reason(pipeline, person):
+    _claims_all_supported()
+    audit.main(["run", URL])
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    assert person(path, "approve") == 0
+
+    assert _read(path)["decision"]["reason"] is None
+
+
+def test_approving_a_draft_that_was_not_reviewed_needs_a_reason(pipeline, person, capsys):
+    _review_model().invoke.side_effect = RuntimeError("overloaded")
+    audit.main(["run", URL])
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    assert person(path, "approve") == 1  # no reason given
+    assert _read(path)["status"] == "pending"
+    render_pdf_module.generate_pdf.assert_not_called()
+
+    assert person(path, "approve", "Checked by hand") == 0
+    assert "NOT REVIEWED: overloaded" in capsys.readouterr().out
+    assert _read(path)["decision"]["reason"] == "Checked by hand"
+
+
+def test_rejecting_records_a_reason_and_creates_no_pdf(pending, person):
+    assert person(pending, "reject", "", "Wrong competitors") == 0
+
+    saved = _read(pending)
+    assert saved["status"] == saved["decision"]["outcome"] == "rejected"
+    assert saved["decision"]["reason"] == "Wrong competitors"
+    assert saved["decision"]["pdf_path"] is None
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+@pytest.mark.parametrize("answers", [("approve", "Fine"), ("reject", "Bad")])
+def test_a_decided_audit_cannot_be_decided_again(pending, person, capsys, answers):
+    person(pending, *answers)
+    decided = pending.read_text()
+    render_pdf_module.generate_pdf.reset_mock()
+
+    assert person(pending, "approve", "Changed my mind") == 1
+
+    assert "already" in capsys.readouterr().err
+    assert pending.read_text() == decided
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+def test_an_audit_decided_in_another_window_is_not_overwritten(pending, person, monkeypatch):
+    def decide_elsewhere(question):
+        _change(pending, status="rejected")
+        return "Fine"
+    monkeypatch.setattr(audit, "ask_reason", decide_elsewhere)
+
+    with pytest.raises(SystemExit, match="decided somewhere else"):
+        person(pending, "approve")
+
+    assert _read(pending)["status"] == "rejected"
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("weasyprint failed"), KeyboardInterrupt()])
+def test_a_failed_pdf_leaves_the_audit_pending(pending, person, failure):
+    before = _read(pending)
+    render_pdf_module.generate_pdf.side_effect = failure
+
+    assert person(pending, "approve", "Fine") == 1
+
+    assert _read(pending) == before
+
+
+def test_an_edit_is_reviewed_again_and_the_original_is_kept(pending, person, editor):
+    original = _read(pending)["draft"]
+    _claims_all_supported()
+
+    def change(draft):
+        draft["quick_win"] = "Test one page"
+        draft["key_improvements"].reverse()
+    editor(change)
+
+    assert person(pending, "edit", "yes", "approve") == 0
+
+    saved = _read(pending)
+    assert saved["original_draft"] == original
+    assert saved["draft"]["quick_win"] == "Test one page"
+    assert [c["title"] for c in saved["draft"]["key_improvements"]] == ["Second", "First"]
+    assert saved["review"]["reviewed_draft"] == saved["draft"]
+    # The reviewer and the PDF both got the edited text
+    assert "Test one page" in _review_model().invoke.call_args.args[0][1]["content"]
+    assert render_pdf_module.generate_pdf.call_args.kwargs["quick_win"] == "Test one page"
+
+
+def test_editing_warns_about_the_paid_call_before_anything_happens(pending, person, monkeypatch, capsys):
+    before = pending.read_text()
+    calls = _review_model().invoke.call_count
+    monkeypatch.setattr(audit.subprocess, "run", MagicMock(side_effect=AssertionError("editor opened")))
+
+    person(pending, "edit", "no")
+
+    assert "paid API call" in capsys.readouterr().out
+    assert _review_model().invoke.call_count == calls
+    assert pending.read_text() == before
+
+
+def test_an_edited_draft_cannot_be_approved_until_a_review_succeeds(pending, person, editor, capsys):
+    _review_model().invoke.side_effect = RuntimeError("overloaded")
+    editor(lambda draft: draft.update(quick_win="Test one page"))
+
+    assert person(pending, "edit", "yes", "approve") == 1
+
+    assert "must be reviewed before it can be approved" in capsys.readouterr().out
+    saved = _read(pending)
+    assert (saved["status"], saved["draft"]["quick_win"]) == ("pending", "Test one page")  # the edit isn't lost
+    render_pdf_module.generate_pdf.assert_not_called()
+
+    # Saving the same text again retries the review
+    _review_model().invoke.side_effect = None
+    _claims_all_supported()
+    editor(lambda draft: None)
+    assert person(pending, "edit", "yes", "approve") == 0
+
+
+def test_closing_the_editor_without_changes_makes_no_paid_call(pending, person, editor):
+    before = pending.read_text()
+    calls = _review_model().invoke.call_count
+    editor(lambda draft: None)
+
+    person(pending, "edit", "yes")
+
+    assert _review_model().invoke.call_count == calls
+    assert pending.read_text() == before
+
+
+@pytest.mark.parametrize("change, problem", [
+    (lambda draft: draft.update(overall_score=10), "overall_score"),
+    (lambda draft: draft["key_improvements"].pop(), "Keep all 2 changes"),
+    (lambda draft: draft.update(quick_win=" "), "No text can be left empty"),
+    (lambda draft: draft.pop("quick_win"), "quick_win"),
+])
+def test_an_edit_cannot_change_the_score_or_drop_text(pending, person, editor, capsys, change, problem):
+    before = pending.read_text()
+    calls = _review_model().invoke.call_count
+    editor(change)
+
+    person(pending, "edit", "yes", "cancel")
+
+    assert problem in capsys.readouterr().out
+    assert _review_model().invoke.call_count == calls
+    assert pending.read_text() == before
+
+
+def test_a_draft_changed_in_the_file_loses_its_review(pending, person, capsys):
+    _change(pending, draft={**_read(pending)["draft"], "quick_win": "Guaranteed growth"})
+
+    assert person(pending, "approve") == 1
+
+    assert "NOT REVIEWED: the draft has changed" in capsys.readouterr().out
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+def test_approval_and_editing_are_blocked_when_the_scores_have_changed(pending, person, monkeypatch, capsys):
+    # The scoring code changes after the draft was written
+    monkeypatch.setattr(audit, "calculate_score", lambda *inputs: 3)
+
+    assert person(pending, "approve", "edit") == 1
+
+    assert capsys.readouterr().out.count("the text is out of date") == 3  # on opening, then for each attempt
+    assert _read(pending)["status"] == "pending"
+    render_pdf_module.generate_pdf.assert_not_called()
+
+    assert person(pending, "reject", "Out of date") == 0
+
+
+def test_an_audit_without_a_draft_is_saved_with_its_error_but_cannot_be_approved(pipeline, person, capsys):
+    report_module.ChatAnthropic.return_value.with_structured_output.return_value.invoke.side_effect = RuntimeError("overloaded")
+
+    assert audit.main(["run", URL]) == 1
+
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    saved = _read(path)
+    assert (saved["status"], saved["draft"], saved["review"]) == ("no draft", None, None)
+    assert saved["errors"] == ["Report LLM response failed: overloaded"]
+    _review_model().invoke.assert_not_called()
+
+    assert person(path, "approve", "Fine") == 1
+    assert "Report LLM response failed: overloaded" in capsys.readouterr().err
+    render_pdf_module.generate_pdf.assert_not_called()
+
+
+@pytest.mark.parametrize("stdin, stdout", [(False, True), (True, False)])
+def test_review_refuses_to_run_without_a_terminal(pending, monkeypatch, capsys, stdin, stdout):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: stdin, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: stdout, raising=False)
+    monkeypatch.setattr("builtins.input", MagicMock(side_effect=AssertionError("asked for input")))
+
+    assert audit.main(["review", str(pending)]) == 1
+
+    assert "interactive terminal" in capsys.readouterr().err
+    assert _read(pending)["status"] == "pending"
+
+
+def test_there_is_no_flag_to_skip_the_decision(pending):
+    with pytest.raises(SystemExit):
+        audit.main(["review", str(pending), "--yes"])
+
+
+def test_audits_saved_before_drafts_were_kept_can_be_rescored_but_not_approved(pending, person, capsys):
+    saved = _read(pending)
+    old_fields = ("url", "date", "model", "web_search", "business_name", "brand_aliases", "competitors",
+                  "questions", "answers", "failures", "scores")
+    old_technical = ("llms_txt", "llms_full_txt", "schema", "robots_txt", "blocked_ai_crawlers")
+    pending.write_text(json.dumps({
+        **{field: saved[field] for field in old_fields},
+        "technical_audit": {field: saved["technical_audit"][field] for field in old_technical},
+    }))
+
+    assert audit.main(["rescore", str(pending)]) == 0
+    assert "Same as the saved scores." in capsys.readouterr().out
+
+    assert person(pending, "approve", "Fine") == 1
+    assert "before drafts were kept" in capsys.readouterr().err

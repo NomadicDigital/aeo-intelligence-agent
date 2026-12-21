@@ -160,7 +160,7 @@
     <dl class="meta">
       <dt>BUSINESS</dt><dd>{{ business_name }}</dd>
       <dt>URL</dt><dd class="url">{{ input_url }}</dd>
-      <dt>GENERATED</dt><dd class="muted">{{ generated_date }}</dd>
+      <dt>AUDITED</dt><dd class="muted">{{ audit_date }}</dd>
     </dl>
   </header>
 
@@ -199,7 +199,7 @@
       {% elif robots_txt.exists and robots_txt.blocked_ai_crawlers %}
         {{ check_row('robots.txt', 'crit', 'blocking AI') }}
       {% else %}
-        {{ check_row('robots.txt', 'miss', 'missing') }}
+        {{ check_row('robots.txt', 'miss', 'not found') }}
       {% endif %}
 
       {% if llms_txt.exists %}
@@ -217,7 +217,7 @@
       {% if schema.exists %}
         {{ check_row('Structured Schema', 'pass', 'present') }}
       {% else %}
-        {{ check_row('Structured Schema', 'crit', 'missing') }}
+        {{ check_row('Structured Schema', 'crit', 'not found') }}
       {% endif %}
 
       <div class="insight">

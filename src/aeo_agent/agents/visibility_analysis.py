@@ -83,6 +83,9 @@ def visibility_analysis(state:AgentState) -> AgentState:
     )
 
     final_update['raw_answers'] = answers
+    # Saved with the results, so a PDF made later states what was really used
+    final_update['visibility_model'] = VISIBILITY_MODEL
+    final_update['web_search'] = WEB_SEARCH
 
     if failures:
         final_update['errors'] = [

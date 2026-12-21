@@ -1,8 +1,9 @@
 from unittest.mock import MagicMock
 
 from agents import report as report_module
-from agents.report import ReportOutput, calculate_score, report, score_breakdown
-from agents.visibility_analysis import VISIBILITY_MODEL, WEB_SEARCH
+from agents.report import KeyImprovement, ReportOutput, calculate_score, report, score_breakdown
+from agents.visibility_analysis import VISIBILITY_MODEL
+from audit_limits import audit_limits
 
 
 def test_calculate_score_combines_signals():
@@ -59,7 +60,7 @@ def test_score_breakdown_separates_technical_and_visibility_points():
 
 def _extraction(**overrides):
     defaults = dict(
-        key_improvements="1. Do X\n2. Do Y",
+        key_improvements=[KeyImprovement(title="Do X", description="Because Y")],
         high_level_summary="Summary",
         visibility_insight="Insight",
         quick_win="Win",
@@ -93,47 +94,46 @@ def _base_state(**overrides):
         "schema": {"exists": True, "schema_type": ["Organization"]},
         "prospect_visibility": {"total_prospect_score": 0},
         "competitor_visibility": {},
+        "visibility_model": VISIBILITY_MODEL,
+        "web_search": False,
     }
     state.update(overrides)
     return state
 
 
-def test_report_success_generates_pdf(monkeypatch):
+DRAFT = {
+    "high_level_summary": "Summary",
+    "key_improvements": [{"title": "Do X", "description": "Because Y"}],
+    "visibility_insight": "Insight",
+    "quick_win": "Win",
+}
+
+
+def test_report_returns_a_draft_and_no_pdf(monkeypatch):
     _stub_llm(monkeypatch, extraction=_extraction())
-    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(return_value="/tmp/report.pdf"))
 
-    result = report(_base_state())
-
-    assert result["overall_score"] == 5
-    assert result["pdf_path"] == "/tmp/report.pdf"
-    assert "errors" not in result
+    assert report(_base_state()) == {"overall_score": 5, "draft": DRAFT}
 
 
 def test_report_uses_the_calculated_score_not_the_models(monkeypatch):
-    # The model returns a score anyway: it must not reach the result or the PDF
+    # The model returns a score anyway: it must not reach the result or the draft
     structured_llm = _stub_llm(monkeypatch, extraction=_extraction(overall_score=2))
-    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
-    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
 
     result = report(_base_state(prospect_visibility={"total_prospect_score": 100}))
 
     # 3 (schema) + 2 (robots) + 4 (visibility) = 9
-    assert result["overall_score"] == 9
-    assert generate_pdf.call_args.kwargs["overall_score"] == 9
+    assert result == {"overall_score": 9, "draft": DRAFT}
     assert "9/10" in structured_llm.invoke.call_args.args[0][1]["content"]
     assert "overall_score" not in ReportOutput.model_fields
 
 
 def test_report_retries_structured_output_on_validation_error(monkeypatch):
-    extraction = _extraction()
-    structured_llm = _stub_llm(monkeypatch, side_effect=[ValueError("missing quick_win"), extraction])
-    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(return_value="/tmp/report.pdf"))
+    structured_llm = _stub_llm(monkeypatch, side_effect=[ValueError("missing quick_win"), _extraction()])
 
     result = report(_base_state())
 
     assert structured_llm.invoke.call_count == 2
-    assert result["overall_score"] == 5
-    assert result["pdf_path"] == "/tmp/report.pdf"
+    assert result == {"overall_score": 5, "draft": DRAFT}
 
 
 def test_report_keeps_the_calculated_score_after_exhausting_retries(monkeypatch):
@@ -141,40 +141,23 @@ def test_report_keeps_the_calculated_score_after_exhausting_retries(monkeypatch)
 
     result = report(_base_state())
 
-    assert "errors" in result
+    assert "missing quick_win" in result["errors"][0]
     assert result["overall_score"] == 5
-    assert "pdf_path" not in result
+    assert "draft" not in result
 
 
-def test_report_captures_pdf_generation_failure(monkeypatch):
-    _stub_llm(monkeypatch, extraction=_extraction())
-    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(side_effect=RuntimeError("weasyprint failed")))
-
-    result = report(_base_state())
-
-    assert result["overall_score"] == 5
-    assert "pdf_path" not in result
-    assert "errors" in result
-    assert "weasyprint failed" in result["errors"][0]
-
-
-def test_report_skips_llm_and_pdf_when_research_failed(monkeypatch):
+def test_report_skips_the_model_when_research_failed(monkeypatch):
     structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
-    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
-    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
 
     result = report(_base_state(business_name="", competitors=[]))
 
     structured_llm.invoke.assert_not_called()
-    generate_pdf.assert_not_called()
-    assert "pdf_path" not in result
+    assert "draft" not in result
     assert "research did not return" in result["errors"][0]
 
 
-def test_report_skips_llm_and_pdf_when_every_question_failed(monkeypatch):
+def test_report_skips_the_model_when_every_question_failed(monkeypatch):
     structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
-    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
-    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
 
     result = report(_base_state(prospect_visibility={
         "total_prospect_score": None,
@@ -183,15 +166,12 @@ def test_report_skips_llm_and_pdf_when_every_question_failed(monkeypatch):
     }))
 
     structured_llm.invoke.assert_not_called()
-    generate_pdf.assert_not_called()
-    assert "pdf_path" not in result
+    assert "draft" not in result
     assert "all 1 visibility questions failed" in result["errors"][0]
 
 
 def test_report_prompt_includes_the_breakdown_and_the_limits_of_the_audit(monkeypatch):
     structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
-    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
-    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
 
     report(_base_state(
         llms_txt={"exists": True},
@@ -212,16 +192,22 @@ def test_report_prompt_includes_the_breakdown_and_the_limits_of_the_audit(monkey
     assert "Never state or suggest a cause that wasn't measured" in system
     assert "Present recommendations as things to test" in system
 
-    # The PDF names the model and web search status that were actually used
-    assert generate_pdf.call_args.kwargs["visibility_model"] == VISIBILITY_MODEL
-    assert generate_pdf.call_args.kwargs["web_search"] is WEB_SEARCH
-
 
 def test_report_asks_the_api_to_enforce_the_output_format(monkeypatch):
     _stub_llm(monkeypatch, extraction=_extraction())
-    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(return_value="/tmp/report.pdf"))
 
     report(_base_state())
 
     llm = report_module.ChatAnthropic.return_value
     llm.with_structured_output.assert_called_once_with(ReportOutput, method="json_schema")
+
+
+def test_report_prompt_contains_every_shared_limit(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    report(_base_state(web_search=True))
+
+    user = structured_llm.invoke.call_args.args[0][1]["content"]
+    for limit in audit_limits(VISIBILITY_MODEL, True):
+        assert limit in user
+    assert "with web search on" in user

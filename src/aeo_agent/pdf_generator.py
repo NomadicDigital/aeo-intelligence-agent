@@ -34,8 +34,13 @@ def generate_pdf(
     competitor_visibility: dict,
     visibility_model: str,
     web_search: bool,
+    audit_date: str,
 ) -> str:
-    """Render the Jinja2 HTML template and write a PDF. Returns the output file path."""
+    """
+    Render the Jinja2 HTML template and write a PDF. Returns the output file path.
+    audit_date is in ISO 8601 format. It can be earlier than today: the PDF may be
+    created days after the audit.
+    """
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
     prospect_score = round(prospect_visibility.get("total_prospect_score", 0))
@@ -48,12 +53,13 @@ def generate_pdf(
         for name, score in sorted_competitors
     ]
 
+    # The score mixes technical checks and visibility, so the label can't describe just one
     if overall_score >= 7:
-        score_verdict = "Strong AEO foundation"
+        score_verdict = "Strong result on the checks in this audit"
     elif overall_score >= 4:
-        score_verdict = "Partial visibility — room to grow"
+        score_verdict = "Mixed result on the checks in this audit"
     else:
-        score_verdict = "Significant visibility gaps"
+        score_verdict = "Weak result on the checks in this audit"
 
     env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)))
     template = env.get_template("report.html")
@@ -77,7 +83,7 @@ def generate_pdf(
         competitor_bars=competitor_bars,
         visibility_model=visibility_model,
         web_search=web_search,
-        generated_date=datetime.now().strftime("%d %B %Y"),
+        audit_date=datetime.fromisoformat(audit_date).strftime("%d %B %Y"),
     )
 
     safe_name = "".join(c if c.isalnum() else "_" for c in business_name).strip("_")

@@ -6,6 +6,8 @@ from agents.research import research
 from agents.technical_audit import technical_audit
 from agents.visibility_analysis import visibility_analysis
 from agents.report import report
+from agents.render_pdf import render_pdf
+from agents.reviewer import reviewer
 
 # --------------------------------------------------
 # Stage 2: Research Validation
@@ -28,15 +30,25 @@ def route_after_research(state:AgentState) -> List[str]:
         return ["technical_audit", "visibility_analysis"]
 
 
+def has_draft(state:AgentState) -> bool:
+    """Without a draft there is nothing to review or put in a PDF, so the run ends."""
+    return bool(state.get("draft"))
+
+
 def build_graph(
+    local=False,
     research_node=research,
     technical_audit_node=technical_audit,
     visibility_analysis_node=visibility_analysis,
     report_node=report,
+    reviewer_node=reviewer,
+    render_pdf_node=render_pdf,
 ):
     """
     Wires up and compiles the pipeline. The node functions are parameters so
     tests can run the real topology with stub nodes and no external API calls.
+    A local audit ends with a review and has no PDF step: audit.py creates the PDF
+    once a person approves the draft. The API returns a PDF without a review.
     """
     graph = StateGraph(AgentState)
 
@@ -78,11 +90,19 @@ def build_graph(
     graph.add_edge(["technical_audit", "visibility_analysis"], "report")
 
     # --------------------------------------------------
-    # Stage 5: End
+    # Stage 5: Review (local) or PDF (API)
     # --------------------------------------------------
 
-    graph.add_edge("report", END)
+    if local:
+        graph.add_node('reviewer', reviewer_node)
+        graph.add_conditional_edges("report", has_draft, {True: "reviewer", False: END})
+        graph.add_edge("reviewer", END)
+    else:
+        graph.add_node('render_pdf', render_pdf_node)
+        graph.add_conditional_edges("report", has_draft, {True: "render_pdf", False: END})
+        graph.add_edge("render_pdf", END)
     return graph.compile()
 
 
-app = build_graph()
+app = build_graph()  # used by the API
+local_app = build_graph(local=True)  # used by audit.py
