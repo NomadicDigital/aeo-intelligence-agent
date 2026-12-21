@@ -9,6 +9,7 @@ class AgentState(TypedDict):
     email: str
     audit_date: str  # when the audit started, in ISO 8601 format
     web_search: bool  # whether the visibility questions are asked with web search on
+    country: Optional[str]  # two-letter code that search results are localised to, or None
 
     # System
     errors: Annotated[List[str], operator.add]
@@ -31,6 +32,7 @@ class AgentState(TypedDict):
     prospect_visibility: Dict[str, Any]
     competitor_visibility: Dict[str, int]
     raw_answers: Dict[str, str]
+    web_searches: Dict[str, Dict[str, Any]]  # for each question: what was searched for, found and cited
     visibility_model: str
 
     # Report Agent
@@ -45,7 +47,10 @@ class AgentState(TypedDict):
 
 
 def initial_state(
-    input_url: str, fixed_queries: Optional[List[str]] = None, web_search: bool = False,
+    input_url: str,
+    fixed_queries: Optional[List[str]] = None,
+    web_search: bool = False,
+    country: Optional[str] = None,
 ) -> AgentState:
     """The starting state for one audit, shared by the API and the local command."""
     return {
@@ -54,6 +59,7 @@ def initial_state(
         "email": "",
         "audit_date": datetime.now().astimezone().isoformat(timespec="seconds"),
         "web_search": web_search,
+        "country": country,
         "errors": [],
         "business_name": "",
         "brand_aliases": [],
@@ -67,6 +73,7 @@ def initial_state(
         "prospect_visibility": {},
         "competitor_visibility": {},
         "raw_answers": {},
+        "web_searches": {},
         "visibility_model": "",
         "raw_html": None,
         "overall_score": 0,

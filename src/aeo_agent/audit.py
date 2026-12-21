@@ -3,13 +3,14 @@ Runs audits from the command line and saves each one, so audits can be compared,
 re-scored and approved. A PDF is only created once a person approves the draft.
 The API doesn't save anything.
 
-    python src/aeo_agent/audit.py run URL [--questions FILE]
+    python src/aeo_agent/audit.py run URL [--questions FILE] [--web-search [--country GB]]
     python src/aeo_agent/audit.py review outputs/FILE.json
     python src/aeo_agent/audit.py rescore outputs/FILE.json
 """
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -85,12 +86,14 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
         "date": result["audit_date"],
         "model": result["visibility_model"],
         "web_search": result["web_search"],
+        "country": result["country"],
         "business_name": result["business_name"],
         "brand_aliases": result["brand_aliases"],
         "description": result["description"],
         "competitors": result["competitors"],
         "questions": result["core_queries"],
         "answers": result["raw_answers"],
+        "web_searches": result["web_searches"],
         "failures": result["prospect_visibility"].get("failed_queries", {}),
         "technical_audit": {
             "llms_txt": result["llms_txt"].get("exists", False),
@@ -141,8 +144,10 @@ def state_from_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
         },
         "competitor_visibility": scores["competitor_visibility"],
         "raw_answers": audit["answers"],
+        "web_searches": audit.get("web_searches", {}),  # not in audits saved before web search was added
         "visibility_model": audit["model"],
         "web_search": audit["web_search"],
+        "country": audit.get("country"),
         "overall_score": scores["overall_score"],
         "draft": audit["draft"],
     }
@@ -170,13 +175,19 @@ def save_audit(audit: Dict[str, Any]) -> Path:
 # What is shown
 # --------------------------------------------------
 
+def web_search_status(audit: Dict[str, Any]) -> str:
+    if not audit["web_search"]:
+        return "web search off"
+    return f"web search on ({audit['country'] or 'no country set'})"
+
+
 def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
     def percent(value):
         return "not measured" if value is None else f"{value:.1f}%"
 
     overall = scores["overall_score"]
     print(f"{audit['business_name']} ({audit['url']}), audited {audit['date']}")
-    print(f"Model: {audit['model']}, web search {'on' if audit['web_search'] else 'off'}")
+    print(f"Model: {audit['model']}, {web_search_status(audit)}")
     print(f"Questions answered: {len(audit['answers'])} of {len(audit['questions'])}")
     print(f"Overall score: {'not scored' if overall is None else f'{overall}/10'}")
     print(f"Visibility: {percent(scores['prospect_visibility'])}")
@@ -226,7 +237,7 @@ def print_for_decision(audit: Dict[str, Any]) -> None:
     print(f"Brand name: {audit['business_name']}")
     print(f"Also counted as the brand: {', '.join(audit['brand_aliases']) or 'nothing else'}")
     print(f"Competitors: {', '.join(audit['competitors'])}")
-    print(f"Model: {audit['model']}, asked directly with web search {'on' if audit['web_search'] else 'off'}")
+    print(f"Model: {audit['model']}, asked directly with {web_search_status(audit)}")
     print(f"Failed questions: {len(audit['failures']) or 'none'}")
     for question, error in audit["failures"].items():
         print(f"  {question} ({error})")
@@ -415,8 +426,8 @@ def review(path) -> int:
 # Commands
 # --------------------------------------------------
 
-def run(url: str, questions: List[str]) -> int:
-    result = local_app.invoke(initial_state(url, questions))
+def run(url: str, questions: List[str], web_search: bool = False, country: Optional[str] = None) -> int:
+    result = local_app.invoke(initial_state(url, questions, web_search, country))
 
     if result["prospect_visibility"]:  # empty if research failed and no questions were asked
         audit = build_audit(result)
@@ -453,12 +464,23 @@ def _url(value: str) -> str:
         raise argparse.ArgumentTypeError(f"not a valid http(s) URL: {value}")
 
 
+def _country(value: str) -> str:
+    code = value.upper()
+    if not re.fullmatch("[A-Z]{2}", code) or code == "UK":
+        raise argparse.ArgumentTypeError(f"not a two-letter ISO country code: {value} (the United Kingdom is GB)")
+    return code
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Run, approve and re-score AI visibility audits.")
     commands = parser.add_subparsers(dest="command", required=True)
     run_parser = commands.add_parser("run", help="audit a URL (calls paid APIs)")
     run_parser.add_argument("url", type=_url)
     run_parser.add_argument("--questions", help="file with one question per line, used instead of generated questions")
+    run_parser.add_argument(
+        "--web-search", action="store_true", help="let the model search the web before it answers (costs more)",
+    )
+    run_parser.add_argument("--country", type=_country, help="localise search results, e.g. GB (needs --web-search)")
     review_parser = commands.add_parser("review", help="approve, edit or reject a saved audit's draft")
     review_parser.add_argument("file")
     rescore_parser = commands.add_parser("rescore", help="re-score a saved audit without calling any API")
@@ -469,7 +491,9 @@ def main(argv=None) -> int:
         return rescore(args.file)
     if args.command == "review":
         return review(args.file)
-    return run(args.url, load_questions(args.questions) if args.questions else [])
+    if args.country and not args.web_search:
+        parser.error("--country needs --web-search")
+    return run(args.url, load_questions(args.questions) if args.questions else [], args.web_search, args.country)
 
 
 if __name__ == "__main__":

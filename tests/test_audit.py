@@ -20,6 +20,7 @@ from agents.render_pdf import render_pdf
 from agents.research import ResearchExtraction
 from agents.reviewer import ReviewOutput, build_evidence
 from state import initial_state
+from web_search_responses import real_response
 
 URL = "https://quickbooks.intuit.com/uk/"
 QUESTIONS_FILE = Path(__file__).parent.parent / "questions" / "quickbooks_uk.txt"
@@ -106,6 +107,8 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
         "url": URL,
         "model": visibility_module.VISIBILITY_MODEL,
         "web_search": False,
+        "country": None,
+        "web_searches": {},
         "business_name": "Intuit QuickBooks",
         "brand_aliases": ["QuickBooks"],
         "description": "Accounting software",
@@ -150,6 +153,34 @@ def test_run_says_when_the_draft_was_not_reviewed(pipeline, capsys):
     audit.main(["run", URL])
 
     assert "NOT REVIEWED: overloaded" in capsys.readouterr().out
+
+
+def test_run_with_web_search_saves_the_settings_and_searches(pipeline, capsys):
+    pipeline.bind_tools.return_value.invoke.side_effect = [real_response()]
+
+    assert audit.main(["run", URL, "--web-search", "--country", "gb"]) == 0
+
+    pipeline.invoke.assert_not_called()  # only the model with the search tool was asked
+    [saved] = _saved_audits()
+    assert (saved["web_search"], saved["country"]) == (True, "GB")
+    assert saved["answers"]["generated question"].startswith("Based on the search results")
+    searches = saved["web_searches"]["generated question"]
+    assert searches["queries"] == ["Making Tax Digital Income Tax sole trader software"]
+    assert "encrypted" not in json.dumps(saved)
+    assert "web search on (GB)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options, problem", [
+    (["--country", "GB"], "--country needs --web-search"),
+    (["--web-search", "--country", "Britain"], "not a two-letter ISO country code"),
+    (["--web-search", "--country", "UK"], "the United Kingdom is GB"),
+])
+def test_run_rejects_a_country_it_cannot_use_before_calling_anything(pipeline, capsys, options, problem):
+    with pytest.raises(SystemExit):
+        audit.main(["run", URL, *options])
+
+    assert problem in capsys.readouterr().err
+    research_module.ChatAnthropic.assert_not_called()
 
 
 def test_run_uses_the_generated_questions_by_default(pipeline):
