@@ -37,6 +37,9 @@ class AgentState(TypedDict):
     overall_score: int
     draft: Optional[Dict[str, Any]]  # the report's text, or None if it wasn't written
 
+    # Reviewer (local audits only)
+    review: Optional[Dict[str, Any]]
+
     # PDF
     pdf_path: str
 
@@ -66,5 +69,6 @@ def initial_state(input_url: str, fixed_queries: Optional[List[str]] = None) -> 
         "raw_html": None,
         "overall_score": 0,
         "draft": None,
+        "review": None,
         "pdf_path": "",
     }

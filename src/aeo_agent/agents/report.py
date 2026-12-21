@@ -4,7 +4,7 @@ from typing import List
 from pydantic import BaseModel, Field
 from langchain_anthropic import ChatAnthropic
 from agents.technical_audit import AI_CRAWLERS
-from agents.visibility_analysis import VISIBILITY_MODEL, WEB_SEARCH
+from audit_limits import audit_limits
 
 logger = logging.getLogger(__name__)
 
@@ -63,21 +63,23 @@ def calculate_score(*args, **kwargs):
     return round(sum(score_breakdown(*args, **kwargs)))
 
 
+def score_inputs(state):
+    """Reads the inputs of score_breakdown and calculate_score from the state."""
+    return (
+        state.get('llms_txt', {}).get('exists', False),
+        state.get('llms_full_txt', {}).get('exists', False),
+        state.get('schema', {}).get('exists', False),
+        state.get('robots_txt', {}).get('exists', False),
+        state.get('prospect_visibility', {}).get('total_prospect_score', 0),
+        len(state.get('robots_txt', {}).get('blocked_ai_crawlers', [])),
+    )
+
+
 def build_user_prompt(state, overall_score, technical_points, visibility_points) -> str:
     """Gives the model the audit's results, how the score is made up and what the audit didn't measure."""
     visibility = state['prospect_visibility']
     robots_txt = state['robots_txt']
-    if WEB_SEARCH:
-        answer_source = f"The answers came from one model, {VISIBILITY_MODEL}, with web search on."
-        retest = "Answers can vary between runs, so one repeat of these questions can't prove a change worked."
-    else:
-        answer_source = (
-            f"The answers came from one model's training data ({VISIBILITY_MODEL}, web search off), not live AI search."
-        )
-        retest = (
-            "New or changed website content can't affect these answers, so asking the same questions again can't show "
-            "whether a change worked. That needs AI search with web search on."
-        )
+    limits = "\n        - ".join(audit_limits(state['visibility_model'], state['web_search']))
     return f"""
         Here is the data for your analysis:
 
@@ -99,12 +101,7 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
         - Visibility points: {visibility_points:g}/4
 
         **Limits of this audit:**
-        - {answer_source}
-        - {retest}
-        - Only the submitted page was read, not the whole site.
-        - Competitor websites weren't audited.
-        - The robots.txt check only looks for a block on the whole site. Some paths may still be blocked.
-        - A file that wasn't found may still exist: the server may have returned an error.
+        - {limits}
 
         Please generate the report based on this data. The overall score is final: explain what
         led to it, and never state or suggest a different score.
@@ -149,15 +146,8 @@ def report(state:AgentState) -> AgentState:
         ]}
 
     # Step 1: Calculate the score
-    score_inputs = (
-        state.get('llms_txt', {}).get('exists', False),
-        state.get('llms_full_txt', {}).get('exists', False),
-        state.get('schema', {}).get('exists', False),
-        state.get('robots_txt', {}).get('exists', False),
-        state.get('prospect_visibility', {}).get('total_prospect_score', 0),
-        len(state.get('robots_txt', {}).get('blocked_ai_crawlers', [])),
-    )
-    overall_score = calculate_score(*score_inputs)
+    inputs = score_inputs(state)
+    overall_score = calculate_score(*inputs)
 
     # Step 2: Write the text
     try:
@@ -174,7 +164,7 @@ def report(state:AgentState) -> AgentState:
                 + REPORT_RULES
             )
         
-        user_prompt = build_user_prompt(state, overall_score, *score_breakdown(*score_inputs))
+        user_prompt = build_user_prompt(state, overall_score, *score_breakdown(*inputs))
 
         logger.info("Passing context data into structured Claude model")
         extraction: ReportOutput = invoke_structured_report_with_retry(structured_llm, [

@@ -10,10 +10,12 @@ import main as api
 from agents import render_pdf as render_pdf_module
 from agents import report as report_module
 from agents import research as research_module
+from agents import reviewer as reviewer_module
 from agents import technical_audit as technical_module
 from agents import visibility_analysis as visibility_module
 from agents.report import ReportOutput
 from agents.research import ResearchExtraction
+from agents.reviewer import ReviewOutput
 
 URL = "https://quickbooks.intuit.com/uk/"
 QUESTIONS_FILE = Path(__file__).parent.parent / "questions" / "quickbooks_uk.txt"
@@ -45,6 +47,10 @@ def pipeline(monkeypatch, tmp_path):
     monkeypatch.setattr(report_module, "ChatAnthropic", structured_model(ReportOutput(
         key_improvements=[], high_level_summary="Summary", visibility_insight="Insight", quick_win="Win",
     )))
+    monkeypatch.setattr(reviewer_module, "ChatAnthropic", structured_model(ReviewOutput(claims=[
+        {"quote": "Summary", "evidence": "Matches the score", "verdict": "supported"},
+        {"quote": "Win", "evidence": "Nothing shows this", "verdict": "unsupported"},
+    ])))
     robots = MagicMock(status_code=200, text="User-agent: *\nDisallow: /cart/\n")
     monkeypatch.setattr(technical_module.requests, "get", MagicMock(return_value=robots))
 
@@ -105,6 +111,23 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
     assert render_pdf_module.generate_pdf.call_args.kwargs["overall_score"] == 8
 
 
+def test_run_shows_the_flagged_claims(pipeline, capsys):
+    audit.main(["run", URL])
+
+    output = capsys.readouterr().out
+    assert "checked 2 claims and flagged 1" in output
+    assert 'UNSUPPORTED: "Win"' in output
+    assert '"Summary"' not in output
+
+
+def test_run_says_when_the_draft_was_not_reviewed(pipeline, capsys):
+    reviewer_module.ChatAnthropic.side_effect = RuntimeError("overloaded")
+
+    audit.main(["run", URL])
+
+    assert "NOT REVIEWED: overloaded" in capsys.readouterr().out
+
+
 def test_run_uses_the_generated_questions_by_default(pipeline):
     audit.main(["run", URL])
 
@@ -162,6 +185,7 @@ def test_api_returns_a_pdf_and_saves_no_audit(pipeline):
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/pdf"
     assert not audit.OUTPUTS_DIR.exists()
+    reviewer_module.ChatAnthropic.assert_not_called()
 
 
 def test_api_returns_422_when_every_question_fails(pipeline):

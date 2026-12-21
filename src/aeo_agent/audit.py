@@ -15,8 +15,9 @@ from typing import Any, Dict, List
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from agents.report import calculate_score
+from agents.reviewer import flagged_claims
 from agents.visibility_analysis import score_answers
-from graph import app as graph_app
+from graph import local_app
 from state import initial_state
 
 OUTPUTS_DIR = Path(__file__).parent.parent.parent / "outputs"
@@ -111,13 +112,28 @@ def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
         print(f"  {name}: {percent(score)}")
 
 
+def print_review(review: Dict[str, Any]) -> None:
+    if review["status"] != "reviewed":
+        print(f"NOT REVIEWED: {review['error']}")
+        return
+    flagged = flagged_claims(review)
+    print(f"Reviewer checked {len(review['claims'])} claims and flagged {len(flagged)}.")
+    for claim in flagged:
+        print(f"\n  {claim['verdict'].upper()}: \"{claim['quote']}\"")
+        if not claim["quote_in_draft"]:
+            print("  These exact words are not in the draft, so check this one yourself.")
+        print(f"  {claim['evidence']}")
+
+
 def run(url: str, questions: List[str]) -> int:
-    result = graph_app.invoke(initial_state(url, questions))
+    result = local_app.invoke(initial_state(url, questions))
 
     if result["prospect_visibility"]:  # empty if research failed and no questions were asked
         audit = build_audit(result)
         print_scores(audit, audit["scores"])
         print(f"Audit saved to: {save_audit(audit)}")
+    if result["review"]:
+        print_review(result["review"])
     if result["pdf_path"]:
         print(f"PDF saved to: {result['pdf_path']}")
     for error in result["errors"]:

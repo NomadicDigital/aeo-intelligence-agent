@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 from agents import report as report_module
 from agents.report import KeyImprovement, ReportOutput, calculate_score, report, score_breakdown
 from agents.visibility_analysis import VISIBILITY_MODEL
+from audit_limits import audit_limits
 
 
 def test_calculate_score_combines_signals():
@@ -93,6 +94,8 @@ def _base_state(**overrides):
         "schema": {"exists": True, "schema_type": ["Organization"]},
         "prospect_visibility": {"total_prospect_score": 0},
         "competitor_visibility": {},
+        "visibility_model": VISIBILITY_MODEL,
+        "web_search": False,
     }
     state.update(overrides)
     return state
@@ -197,3 +200,14 @@ def test_report_asks_the_api_to_enforce_the_output_format(monkeypatch):
 
     llm = report_module.ChatAnthropic.return_value
     llm.with_structured_output.assert_called_once_with(ReportOutput, method="json_schema")
+
+
+def test_report_prompt_contains_every_shared_limit(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    report(_base_state(web_search=True))
+
+    user = structured_llm.invoke.call_args.args[0][1]["content"]
+    for limit in audit_limits(VISIBILITY_MODEL, True):
+        assert limit in user
+    assert "with web search on" in user
