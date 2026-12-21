@@ -2,6 +2,7 @@ from state import AgentState
 import logging
 import re
 from typing import Dict
+from urllib.parse import urlsplit
 import requests
 from bs4 import BeautifulSoup
 import json
@@ -57,9 +58,12 @@ def check_robots_txt(input_url) -> Dict:
     """
     Function for checking the website's Robots.txt file for initial existance. If it exists, 
     we store the raw contents and then check for any explicit rules for LLMBots.
+
+    Crawlers only read robots.txt at the root of the host, so any path in the
+    input URL is ignored.
     """
-    clean_url = input_url.rstrip('/')
-    robots_url = f"{clean_url}/robots.txt"
+    parts = urlsplit(input_url)
+    robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
     blocked_crawlers, allowed_crawlers, unmentioned_crawlers = [],[],[]
     
     # Step 1: Fetch robots.txt

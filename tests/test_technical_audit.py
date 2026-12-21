@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agents.technical_audit import (
     check_for_schema,
     check_llm_files,
@@ -41,6 +43,29 @@ def test_check_robots_txt_classifies_explicit_and_wildcard_rules(mock_get):
     assert "ClaudeBot" in robots_txt["allowed_ai_crawlers"]
     # Crawlers not explicitly named fall back to the wildcard rule
     assert "PerplexityBot" in robots_txt["allowed_ai_crawlers"]
+
+
+@pytest.mark.parametrize("input_url, robots_url", [
+    ("https://quickbooks.intuit.com/uk/", "https://quickbooks.intuit.com/robots.txt"),
+    ("https://example.com", "https://example.com/robots.txt"),
+    ("http://example.com:8080/a/b?utm=1#top", "http://example.com:8080/robots.txt"),
+])
+@patch("agents.technical_audit.requests.get")
+def test_check_robots_txt_reads_from_the_domain_root(mock_get, input_url, robots_url):
+    mock_get.return_value = _mock_response(404)
+
+    check_robots_txt(input_url)
+
+    assert mock_get.call_args.args[0] == robots_url
+
+
+@patch("agents.technical_audit.requests.get")
+def test_check_llm_files_keeps_the_path_from_the_input_url(mock_get):
+    mock_get.return_value = _mock_response(404)
+
+    check_llm_files("https://quickbooks.intuit.com/uk/", "llms.txt", "llms_txt")
+
+    assert mock_get.call_args.args[0] == "https://quickbooks.intuit.com/uk/llms.txt"
 
 
 @patch("agents.technical_audit.requests.get")
