@@ -157,3 +157,8 @@ def test_research_gives_up_after_max_retries(monkeypatch):
     assert "Could not scrape" in result["errors"][0]
     assert crawler.scrape.call_count == 1 + research_module.MAX_SCRAPE_RETRIES
     assert len(delays) == research_module.MAX_SCRAPE_RETRIES
+
+
+def test_research_asks_for_competitor_brands_not_editions():
+    # "Sage 50" as a competitor misses every answer that just says "Sage"
+    assert "'Sage', not 'Sage 50'" in ResearchExtraction.model_fields["competitors"].description

@@ -1,0 +1,9 @@
+# QuickBooks UK: competitors by brand name, so any product of the brand counts as
+# a mention. Changing these breaks comparison with earlier audits.
+
+Xero
+Sage
+FreeAgent
+Wave
+Zoho
+FreshBooks

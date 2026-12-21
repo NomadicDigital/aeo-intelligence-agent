@@ -1,14 +1,17 @@
 from state import AgentState
+import json
 import logging
 from typing import List
 from pydantic import BaseModel, Field
 from langchain_anthropic import ChatAnthropic
 from agents.technical_audit import AI_CRAWLERS
 from audit_limits import audit_limits
+from citations import citation_evidence
 
 logger = logging.getLogger(__name__)
 
 MAX_REPORT_ATTEMPTS = 3
+SCORE_DECIMALS = 1  # 9.5 must not be shown as 10
 
 
 class KeyImprovement(BaseModel):
@@ -37,6 +40,11 @@ Follow these rules in every field:
 """
 
 
+# Added to the rules when web search was on
+CITED_SITE_RULE = """- Cited websites may belong to competitors, including ones that aren't in the competitor list. Never suggest outreach to, or partnerships with, a competitor's website.
+"""
+
+
 def score_breakdown(llms_txt, llms_full_text, schema, robots_txt, prospect_visibility_score, blocked_ai_crawlers=0):
     """
     This function calculates the two parts of the score from the outputs of the Technical Audit & Visbility analysis
@@ -55,12 +63,13 @@ def score_breakdown(llms_txt, llms_full_text, schema, robots_txt, prospect_visib
     return technical, visibility
 
 
-def calculate_score(*args, **kwargs):
+def calculate_score(*args, decimals=SCORE_DECIMALS, **kwargs):
     """
     The overall score out of 10, from the same inputs as score_breakdown. It is the only source of the score: the
-    model explains it but can't change it.
+    model explains it but can't change it. A whole score is an int, so it is shown as 8 and not 8.0.
     """
-    return round(sum(score_breakdown(*args, **kwargs)))
+    score = round(sum(score_breakdown(*args, **kwargs)), decimals)
+    return int(score) if score == int(score) else score
 
 
 def score_inputs(state):
@@ -79,6 +88,10 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
     """Gives the model the audit's results, how the score is made up and what the audit didn't measure."""
     visibility = state['prospect_visibility']
     robots_txt = state['robots_txt']
+    evidence = citation_evidence(state)
+    citations = ""
+    if evidence:
+        citations = f"\n        **Websites cited in the answers:** {json.dumps(evidence, ensure_ascii=False)}"
     limits = "\n        - ".join(audit_limits(state['visibility_model'], state['web_search']))
     return f"""
         Here is the data for your analysis:
@@ -94,9 +107,9 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
         **Prospect's visibility:** {visibility.get('total_prospect_score')}% of answered questions
         **Mentioned in each answer (1 = yes, 0 = no):** {visibility.get('query_breakdown', {})}
         **Questions that failed and are excluded from every percentage:** {len(visibility.get('failed_queries', {}))}
-        **Competitor visibility:** {state['competitor_visibility']}
+        **Competitor visibility:** {state['competitor_visibility']}{citations}
 
-        **Overall score:** {overall_score}/10, rounded from:
+        **Overall score:** {overall_score}/10 (to one decimal place), made up of:
         - Technical points: {technical_points:g}/6 (schema 3, robots.txt access for AI crawlers 2, llms.txt or llms-full.txt 1)
         - Visibility points: {visibility_points:g}/4
 
@@ -162,6 +175,7 @@ def report(state:AgentState) -> AgentState:
                 Please analyse the data and produce a report based on the prospect's current optimisation levels and potential improvements.
                 """
                 + REPORT_RULES
+                + (CITED_SITE_RULE if state['web_search'] else "")
             )
         
         user_prompt = build_user_prompt(state, overall_score, *score_breakdown(*inputs))

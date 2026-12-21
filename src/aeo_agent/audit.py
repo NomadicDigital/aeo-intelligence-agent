@@ -3,13 +3,14 @@ Runs audits from the command line and saves each one, so audits can be compared,
 re-scored and approved. A PDF is only created once a person approves the draft.
 The API doesn't save anything.
 
-    python src/aeo_agent/audit.py run URL [--questions FILE]
+    python src/aeo_agent/audit.py run URL [--questions FILE] [--competitors FILE] [--web-search [--country GB]]
     python src/aeo_agent/audit.py review outputs/FILE.json
     python src/aeo_agent/audit.py rescore outputs/FILE.json
 """
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -21,9 +22,10 @@ from typing import Any, Dict, List, Optional
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from agents.render_pdf import render_pdf
-from agents.report import ReportOutput, calculate_score
+from agents.report import SCORE_DECIMALS, ReportOutput, calculate_score
 from agents.reviewer import REVIEW_MODEL, draft_fields, flagged_claims, format_draft, reviewer, unchecked_text
 from agents.visibility_analysis import score_answers
+from citations import domain, score_citations, score_found
 from graph import local_app
 from state import initial_state
 
@@ -33,19 +35,20 @@ OUTPUTS_DIR = Path(__file__).parent.parent.parent / "outputs"
 # Scoring and saving
 # --------------------------------------------------
 
-def load_questions(path) -> List[str]:
-    """Reads one question per line, skipping blank lines and # comments."""
+def load_lines(path, kind: str) -> List[str]:
+    """Reads one question or competitor per line, skipping blank lines, # comments and repeats."""
     lines = [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines()]
-    questions = list(dict.fromkeys(line for line in lines if line and not line.startswith("#")))
-    if not questions:
-        raise ValueError(f"{path} contains no questions")
-    return questions
+    items = list(dict.fromkeys(line for line in lines if line and not line.startswith("#")))
+    if not items:
+        raise ValueError(f"{path} contains no {kind}")
+    return items
 
 
 def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
     """
     Scores a saved audit from its raw answers, with the same code as a live run
-    and no API calls. The scores are None if every question failed.
+    and no API calls. The scores are None if every question failed. Citations are
+    and search results are only added if web search was on.
     """
     visibility = score_answers(
         audit["business_name"],
@@ -65,13 +68,33 @@ def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
             technical["robots_txt"],
             prospect_score,
             len(technical["blocked_ai_crawlers"]),
+            # Audits saved before this was recorded have whole-number scores, and their drafts quote them
+            decimals=audit.get("score_decimals", 0),
         )
-    return {
+    mentioned = visibility["prospect_visibility"]["query_breakdown"]
+    scores = {
         "overall_score": overall_score,
         "prospect_visibility": prospect_score,
         "competitor_visibility": visibility["competitor_visibility"],
-        "mentioned": visibility["prospect_visibility"]["query_breakdown"],
+        "mentioned": mentioned,
     }
+    if audit["web_search"]:
+        scores["citations"] = score_citations(audit["url"], mentioned, audit["web_searches"])
+        scores["found_in_search"] = score_found(audit["url"], scores["citations"]["cited"], audit["web_searches"])
+    return scores
+
+
+def saved_scores(audit: Dict[str, Any]) -> Dict[str, Any]:
+    """The scores saved with an audit, plus any measurement that was added to the code since."""
+    return {**score_audit(audit), **audit["scores"]}
+
+
+def scores_changed(audit: Dict[str, Any]) -> bool:
+    """
+    True if the current code gives any saved score a different value. A measurement
+    that didn't exist when the audit was saved isn't a change: the draft can't be about it.
+    """
+    return saved_scores(audit) != score_audit(audit)
 
 
 def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -85,12 +108,14 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
         "date": result["audit_date"],
         "model": result["visibility_model"],
         "web_search": result["web_search"],
+        "country": result["country"],
         "business_name": result["business_name"],
         "brand_aliases": result["brand_aliases"],
         "description": result["description"],
         "competitors": result["competitors"],
         "questions": result["core_queries"],
         "answers": result["raw_answers"],
+        "web_searches": result["web_searches"],
         "failures": result["prospect_visibility"].get("failed_queries", {}),
         "technical_audit": {
             "llms_txt": result["llms_txt"].get("exists", False),
@@ -108,6 +133,7 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
         "draft": result["draft"],  # the current text, including any edits
         "review": result["review"],
         "decision": None,
+        "score_decimals": SCORE_DECIMALS,
     }
     audit["scores"] = score_audit(audit)
     return audit
@@ -116,7 +142,7 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
 def state_from_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
     """The reverse of build_audit, so the reviewer and render_pdf work the same on a saved audit as on a live one."""
     technical = audit["technical_audit"]
-    scores = audit["scores"]
+    scores = saved_scores(audit)
     return {
         "input_url": audit["url"],
         "audit_date": audit["date"],
@@ -141,8 +167,12 @@ def state_from_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
         },
         "competitor_visibility": scores["competitor_visibility"],
         "raw_answers": audit["answers"],
+        "web_searches": audit.get("web_searches", {}),  # not in audits saved before web search was added
+        "citations": scores.get("citations"),
+        "found_in_search": scores.get("found_in_search"),
         "visibility_model": audit["model"],
         "web_search": audit["web_search"],
+        "country": audit.get("country"),
         "overall_score": scores["overall_score"],
         "draft": audit["draft"],
     }
@@ -170,18 +200,54 @@ def save_audit(audit: Dict[str, Any]) -> Path:
 # What is shown
 # --------------------------------------------------
 
-def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
-    def percent(value):
-        return "not measured" if value is None else f"{value:.1f}%"
+def web_search_status(audit: Dict[str, Any]) -> str:
+    if not audit["web_search"]:
+        return "web search off"
+    return f"web search on ({audit['country'] or 'no country set'})"
 
+
+def percent(value: Optional[float]) -> str:
+    return "not measured" if value is None else f"{value:.1f}%"
+
+
+def print_citations(audit: Dict[str, Any], citations: Dict[str, Any], found: Dict[str, Any]) -> None:
+    """
+    Shows whether searches found the prospect's site and which websites the answers
+    cite. A mention is the brand's name in an answer; a citation is a link.
+    """
+    def questions(title, items):
+        print(f"{title}: {len(items) or 'none'}")
+        for question in items:
+            print(f"  {question}")
+
+    print(f"\nThe site is {domain(audit['url'])} and its subdomains.")
+    print(f"Answers whose searches found it: {percent(found['prospect_found_rate'])}")
+    print(f"Answers that cite it: {percent(citations['prospect_citation_rate'])}")
+    questions("Answered without searching the web", citations["answered_without_searching"])
+    questions("Searched, but the site wasn't found", found["searched_not_found"])
+    questions("Found but not cited", found["found_not_cited"])
+    questions("Mentioned but not cited", citations["mentioned_not_cited"])
+    questions("Cited but not mentioned", citations["cited_not_mentioned"])
+    print(f"Pages it was cited for: {len(citations['prospect_pages']) or 'none'}")
+    for page in citations["prospect_pages"]:
+        place = "under" if page["under_audited_path"] else "outside"
+        print(f"  {page['url']} ({place} the audited path, answers: {page['questions']})")
+    print("Domains cited, by number of answers:")
+    for item in citations["cited_domains"]:
+        print(f"  {item['questions']}  {item['domain']}")
+
+
+def print_scores(audit: Dict[str, Any], scores: Dict[str, Any]) -> None:
     overall = scores["overall_score"]
     print(f"{audit['business_name']} ({audit['url']}), audited {audit['date']}")
-    print(f"Model: {audit['model']}, web search {'on' if audit['web_search'] else 'off'}")
+    print(f"Model: {audit['model']}, {web_search_status(audit)}")
     print(f"Questions answered: {len(audit['answers'])} of {len(audit['questions'])}")
     print(f"Overall score: {'not scored' if overall is None else f'{overall}/10'}")
     print(f"Visibility: {percent(scores['prospect_visibility'])}")
     for name, score in scores["competitor_visibility"].items():
         print(f"  {name}: {percent(score)}")
+    if "citations" in scores:
+        print_citations(audit, scores["citations"], scores["found_in_search"])
 
 
 def print_review(review: Dict[str, Any]) -> None:
@@ -212,7 +278,7 @@ def print_for_decision(audit: Dict[str, Any]) -> None:
         print(f"\n--- {text} ---\n")
 
     heading("AUDIT")
-    print_scores(audit, audit["scores"])
+    print_scores(audit, saved_scores(audit))
     if scores_changed(audit):
         print(SCORES_CHANGED)
     heading("DRAFT" if audit["draft"] == audit["original_draft"] else "DRAFT (EDITED)")
@@ -226,7 +292,7 @@ def print_for_decision(audit: Dict[str, Any]) -> None:
     print(f"Brand name: {audit['business_name']}")
     print(f"Also counted as the brand: {', '.join(audit['brand_aliases']) or 'nothing else'}")
     print(f"Competitors: {', '.join(audit['competitors'])}")
-    print(f"Model: {audit['model']}, asked directly with web search {'on' if audit['web_search'] else 'off'}")
+    print(f"Model: {audit['model']}, asked directly with {web_search_status(audit)}")
     print(f"Failed questions: {len(audit['failures']) or 'none'}")
     for question, error in audit["failures"].items():
         print(f"  {question} ({error})")
@@ -243,10 +309,6 @@ SCORES_CHANGED = (
 
 class EditedDraft(ReportOutput, extra="forbid"):
     """The same fields as the model's draft. There is no score field, and adding one is an error."""
-
-
-def scores_changed(audit: Dict[str, Any]) -> bool:
-    return score_audit(audit) != audit["scores"]
 
 
 def discard_old_review(audit: Dict[str, Any]) -> None:
@@ -415,8 +477,14 @@ def review(path) -> int:
 # Commands
 # --------------------------------------------------
 
-def run(url: str, questions: List[str]) -> int:
-    result = local_app.invoke(initial_state(url, questions))
+def run(
+    url: str,
+    questions: List[str],
+    web_search: bool = False,
+    country: Optional[str] = None,
+    competitors: Optional[List[str]] = None,
+) -> int:
+    result = local_app.invoke(initial_state(url, questions, web_search, country, competitors))
 
     if result["prospect_visibility"]:  # empty if research failed and no questions were asked
         audit = build_audit(result)
@@ -439,7 +507,7 @@ def rescore(path) -> int:
     audit = read_audit(path)
     scores = score_audit(audit)
     print_scores(audit, scores)
-    if scores == audit["scores"]:
+    if not scores_changed(audit):
         print("Same as the saved scores.")
     else:
         print(f"Changed. Saved scores were: {json.dumps(audit['scores'], ensure_ascii=False)}")
@@ -453,12 +521,24 @@ def _url(value: str) -> str:
         raise argparse.ArgumentTypeError(f"not a valid http(s) URL: {value}")
 
 
+def _country(value: str) -> str:
+    code = value.upper()
+    if not re.fullmatch("[A-Z]{2}", code) or code == "UK":
+        raise argparse.ArgumentTypeError(f"not a two-letter ISO country code: {value} (the United Kingdom is GB)")
+    return code
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Run, approve and re-score AI visibility audits.")
     commands = parser.add_subparsers(dest="command", required=True)
     run_parser = commands.add_parser("run", help="audit a URL (calls paid APIs)")
     run_parser.add_argument("url", type=_url)
     run_parser.add_argument("--questions", help="file with one question per line, used instead of generated questions")
+    run_parser.add_argument("--competitors", help="file with one brand name per line, used instead of generated competitors")
+    run_parser.add_argument(
+        "--web-search", action="store_true", help="let the model search the web before it answers (costs more)",
+    )
+    run_parser.add_argument("--country", type=_country, help="localise search results, e.g. GB (needs --web-search)")
     review_parser = commands.add_parser("review", help="approve, edit or reject a saved audit's draft")
     review_parser.add_argument("file")
     rescore_parser = commands.add_parser("rescore", help="re-score a saved audit without calling any API")
@@ -469,7 +549,11 @@ def main(argv=None) -> int:
         return rescore(args.file)
     if args.command == "review":
         return review(args.file)
-    return run(args.url, load_questions(args.questions) if args.questions else [])
+    if args.country and not args.web_search:
+        parser.error("--country needs --web-search")
+    questions = load_lines(args.questions, "questions") if args.questions else []
+    competitors = load_lines(args.competitors, "competitors") if args.competitors else []
+    return run(args.url, questions, args.web_search, args.country, competitors)
 
 
 if __name__ == "__main__":

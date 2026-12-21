@@ -15,11 +15,12 @@ from agents import research as research_module
 from agents import reviewer as reviewer_module
 from agents import technical_audit as technical_module
 from agents import visibility_analysis as visibility_module
-from agents.report import ReportOutput
+from agents.report import ReportOutput, build_user_prompt
 from agents.render_pdf import render_pdf
 from agents.research import ResearchExtraction
 from agents.reviewer import ReviewOutput, build_evidence
 from state import initial_state
+from web_search_responses import found, query, real_response, response, text
 
 URL = "https://quickbooks.intuit.com/uk/"
 QUESTIONS_FILE = Path(__file__).parent.parent / "questions" / "quickbooks_uk.txt"
@@ -100,12 +101,15 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
     assert saved == {
         "status": "pending",
         "decision": None,
+        "score_decimals": 1,
         "errors": ["LLM response failed for query: q3: rate limited"],
         "original_draft": draft,
         "draft": draft,
         "url": URL,
         "model": visibility_module.VISIBILITY_MODEL,
         "web_search": False,
+        "country": None,
+        "web_searches": {},
         "business_name": "Intuit QuickBooks",
         "brand_aliases": ["QuickBooks"],
         "description": "Accounting software",
@@ -150,6 +154,71 @@ def test_run_says_when_the_draft_was_not_reviewed(pipeline, capsys):
     audit.main(["run", URL])
 
     assert "NOT REVIEWED: overloaded" in capsys.readouterr().out
+
+
+def test_run_with_web_search_saves_the_settings_and_searches(pipeline, capsys):
+    pipeline.bind_tools.return_value.invoke.side_effect = [real_response()]
+
+    assert audit.main(["run", URL, "--web-search", "--country", "gb"]) == 0
+
+    pipeline.invoke.assert_not_called()  # only the model with the search tool was asked
+    [saved] = _saved_audits()
+    assert (saved["web_search"], saved["country"]) == (True, "GB")
+    assert saved["answers"]["generated question"].startswith("Based on the search results")
+    searches = saved["web_searches"]["generated question"]
+    assert searches["queries"] == ["Making Tax Digital Income Tax sole trader software"]
+    assert "encrypted" not in json.dumps(saved)
+    assert "web search on (GB)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options, problem", [
+    (["--country", "GB"], "--country needs --web-search"),
+    (["--web-search", "--country", "Britain"], "not a two-letter ISO country code"),
+    (["--web-search", "--country", "UK"], "the United Kingdom is GB"),
+])
+def test_run_rejects_a_country_it_cannot_use_before_calling_anything(pipeline, capsys, options, problem):
+    with pytest.raises(SystemExit):
+        audit.main(["run", URL, *options])
+
+    assert problem in capsys.readouterr().err
+    research_module.ChatAnthropic.assert_not_called()
+
+
+def test_run_uses_the_fixed_competitors_in_place_of_the_generated_ones(pipeline, tmp_path):
+    competitors = tmp_path / "competitors.txt"
+    competitors.write_text("# brands\n\nSage\nZoho\nSage\n")
+    pipeline.invoke.return_value = MagicMock(content="Try Sage Payroll or Zoho Invoice.")
+
+    assert audit.main(["run", URL, "--competitors", str(competitors)]) == 0
+
+    [saved] = _saved_audits()
+    assert saved["competitors"] == ["Sage", "Zoho"]
+    # A brand name counts whichever of its products the answer names
+    assert saved["scores"]["competitor_visibility"] == {"Sage": 100.0, "Zoho": 100.0}
+
+
+def test_run_uses_the_fixed_competitors_even_if_none_were_generated(pipeline, tmp_path):
+    research_module.ChatAnthropic.return_value.with_structured_output.return_value.invoke.return_value.competitors = []
+    competitors = tmp_path / "competitors.txt"
+    competitors.write_text("Sage\n")
+
+    assert audit.main(["run", URL, "--competitors", str(competitors)]) == 0
+
+
+def test_run_rejects_an_empty_competitors_file_before_calling_anything(pipeline, tmp_path):
+    empty = tmp_path / "competitors.txt"
+    empty.write_text("# only a comment\n")
+
+    with pytest.raises(ValueError, match="contains no competitors"):
+        audit.main(["run", URL, "--competitors", str(empty)])
+
+    research_module.ChatAnthropic.assert_not_called()
+
+
+def test_run_uses_the_generated_competitors_by_default(pipeline):
+    audit.main(["run", URL])
+
+    assert _saved_audits()[0]["competitors"] == ["Xero", "Sage"]
 
 
 def test_run_uses_the_generated_questions_by_default(pipeline):
@@ -245,14 +314,217 @@ def test_load_questions_rejects_an_empty_file(tmp_path):
     empty.write_text("# only a comment\n")
 
     with pytest.raises(ValueError, match="no questions"):
-        audit.load_questions(empty)
+        audit.load_lines(empty, "questions")
 
 
 def test_quickbooks_uk_questions_are_non_branded():
-    questions = audit.load_questions(QUESTIONS_FILE)
+    questions = audit.load_lines(QUESTIONS_FILE, "questions")
 
     assert len(questions) == 8
     assert not any(name in " ".join(questions).lower() for name in ("quickbooks", "intuit"))
+
+
+def test_quickbooks_uk_competitors_are_brands_and_not_the_prospect():
+    competitors = audit.load_lines(QUESTIONS_FILE.with_name("quickbooks_uk_competitors.txt"), "competitors")
+
+    assert competitors == ["Xero", "Sage", "FreeAgent", "Wave", "Zoho", "FreshBooks"]
+
+
+# --------------------------------------------------
+# Citations: only when web search is on
+# --------------------------------------------------
+
+UK_PAGE = "https://quickbooks.intuit.com/uk/accounting/"
+
+
+@pytest.fixture
+def searched(pipeline, tmp_path, capsys):
+    """The path of a pending audit with web search on. Its two answers cite QuickBooks once and mention it once."""
+    pipeline.bind_tools.return_value.invoke.side_effect = [
+        response(query(), found(UK_PAGE), text("This one does VAT.", UK_PAGE, "https://www.gov.uk/vat"), searches=1),
+        response(query(), found(UK_PAGE), text("Try QuickBooks.", "https://www.gov.uk/mtd"), searches=1),
+    ]
+    questions = tmp_path / "questions.txt"
+    questions.write_text("q1\nq2\n")
+    assert audit.main(["run", URL, "--questions", str(questions), "--web-search", "--country", "GB"]) == 0
+    capsys.readouterr()
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    return path
+
+
+def test_citations_are_saved_with_the_scores_but_do_not_change_the_overall_score(searched):
+    scores = _read(searched)["scores"]
+
+    assert scores["citations"] == {
+        "prospect_citation_rate": 50.0,
+        "cited": {"q1": 1, "q2": 0},
+        "mentioned_not_cited": ["q2"],
+        "cited_not_mentioned": ["q1"],
+        "answered_without_searching": [],
+        "prospect_pages": [{"url": UK_PAGE, "questions": 1, "under_audited_path": True}],
+        "cited_domains": [{"domain": "gov.uk", "questions": 2}, {"domain": "quickbooks.intuit.com", "questions": 1}],
+    }
+    assert scores["found_in_search"] == {
+        "prospect_found_rate": 100.0,
+        "found": {"q1": 1, "q2": 1},
+        "found_not_cited": ["q2"],
+        "searched_not_found": [],
+    }
+    assert scores["mentioned"] == {"q1": 0, "q2": 1}
+    assert scores["overall_score"] == 8  # 1 (llms) + 3 (schema) + 2 (robots) + 50% of 4 (mentions only)
+
+
+def test_rescore_recalculates_citations_without_calling_any_api(searched, monkeypatch, capsys):
+    for module in (research_module, visibility_module, report_module, reviewer_module):
+        monkeypatch.setattr(module, "ChatAnthropic", MagicMock(side_effect=AssertionError("API called")))
+    monkeypatch.setattr(technical_module.requests, "get", MagicMock(side_effect=AssertionError("API called")))
+
+    assert audit.main(["rescore", str(searched)]) == 0
+    output = capsys.readouterr().out
+    assert "The site is quickbooks.intuit.com and its subdomains." in output
+    assert "Answers whose searches found it: 100.0%" in output
+    assert "Answers that cite it: 50.0%" in output
+    assert "Searched, but the site wasn't found: none" in output
+    assert "Found but not cited: 1\n  q2" in output
+    assert "Mentioned but not cited: 1\n  q2" in output
+    assert "Cited but not mentioned: 1\n  q1" in output
+    assert f"{UK_PAGE} (under the audited path, answers: 1)" in output
+    assert "  2  gov.uk\n  1  quickbooks.intuit.com" in output
+    assert "Same as the saved scores." in output
+
+    saved = _read(searched)
+    saved["web_searches"]["q1"]["citations"] = []
+    searched.write_text(json.dumps(saved))
+    audit.main(["rescore", str(searched)])
+    output = capsys.readouterr().out
+    assert "Answers that cite it: 0.0%" in output
+    assert "Changed." in output
+
+
+def test_an_audit_saved_before_found_in_search_was_added_shows_it_and_can_be_approved(searched, person, capsys):
+    saved = _read(searched)
+    del saved["scores"]["found_in_search"]
+    searched.write_text(json.dumps(saved))
+
+    audit.main(["rescore", str(searched)])
+    output = capsys.readouterr().out
+    assert "Answers whose searches found it: 100.0%" in output
+    assert "Same as the saved scores." in output
+
+    assert person(searched, "approve", "Fine") == 0
+    assert "Answers whose searches found it: 100.0%" in capsys.readouterr().out
+    assert render_pdf_module.generate_pdf.call_args.kwargs["found_in_search"]["prospect_found_rate"] == 100.0
+
+
+def test_approval_is_blocked_if_the_searches_saved_with_an_audit_no_longer_match(searched, person, capsys):
+    saved = _read(searched)
+    saved["web_searches"]["q1"]["found"] = []
+    searched.write_text(json.dumps(saved))
+
+    assert person(searched, "approve") == 1
+
+    assert "the text is out of date" in capsys.readouterr().out
+
+
+def test_the_saved_audit_gives_the_same_citation_evidence_and_pdf_as_the_live_one(pipeline, monkeypatch, tmp_path):
+    pipeline.bind_tools.return_value.invoke.side_effect = [real_response(), response(text("Try QuickBooks."))]
+    live = audit.local_app.invoke(initial_state(URL, ["q1", "q2"], web_search=True, country="GB"))
+    saved = audit.state_from_audit(json.loads(json.dumps(audit.build_audit(live))))
+
+    assert build_evidence(live)["websites_cited_in_the_answers"]["answers_that_used_web_search"] == 1
+    assert build_evidence(saved) == build_evidence(live)
+    assert build_user_prompt(saved, 8, 6, 2) == build_user_prompt(live, 8, 6, 2)
+
+    html = MagicMock()
+    monkeypatch.setattr(pdf_generator, "HTML", html)
+    monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(render_pdf_module, "generate_pdf", pdf_generator.generate_pdf)
+    assert "pdf_path" in render_pdf(live)
+    assert "pdf_path" in render_pdf(saved)
+    from_live, from_saved = [call.kwargs["string"] for call in html.call_args_list]
+    assert "MOST-CITED DOMAINS" in from_live
+    assert from_saved == from_live
+
+
+def test_review_shows_the_citations_and_the_answers_that_did_not_search(pipeline, person, capsys):
+    pipeline.bind_tools.return_value.invoke.side_effect = [
+        response(query(), found(UK_PAGE), text("Try QuickBooks.", UK_PAGE), searches=1),
+        response(text("Try Xero.")),
+    ]
+    audit.save_audit(audit.build_audit(audit.local_app.invoke(
+        initial_state(URL, ["q1", "q2"], web_search=True, country="GB"),
+    )))
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+
+    person(path)
+
+    output = capsys.readouterr().out
+    assert "Answers that cite it: 50.0%" in output
+    assert "Answered without searching the web: 1\n  q2" in output
+    assert "  1  quickbooks.intuit.com" in output
+    assert "asked directly with web search on (GB)" in output
+
+
+def test_an_edited_draft_is_reviewed_with_the_saved_citations(searched, person, editor):
+    _claims_all_supported()
+    editor(lambda draft: draft.update(quick_win="Test one page"))
+
+    assert person(searched, "edit", "yes", "approve") == 0
+
+    assert '"gov.uk": 2' in _review_model().invoke.call_args.args[0][1]["content"]
+    kwargs = render_pdf_module.generate_pdf.call_args.kwargs
+    assert (kwargs["country"], kwargs["citations"]) == ("GB", _read(searched)["scores"]["citations"])
+
+
+def test_a_half_point_is_kept_in_the_file_the_terminal_and_the_pdf(pipeline, person, tmp_path, capsys):
+    questions = tmp_path / "questions.txt"
+    questions.write_text("\n".join(f"q{number}" for number in range(8)))
+    pipeline.invoke.side_effect = [MagicMock(content="Try QuickBooks.")] * 7 + [MagicMock(content="Try Xero.")]
+
+    audit.main(["run", URL, "--questions", str(questions)])
+
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    assert _read(path)["scores"]["overall_score"] == 9.5
+    assert "Overall score: 9.5/10" in capsys.readouterr().out
+    assert build_evidence(audit.state_from_audit(_read(path)))["scores"]["overall_score_out_of_10"] == 9.5
+    assert person(path, "approve", "Fine") == 0
+    assert "Overall score: 9.5/10" in capsys.readouterr().out
+    assert render_pdf_module.generate_pdf.call_args.kwargs["overall_score"] == 9.5
+
+
+def test_an_audit_saved_with_a_whole_number_score_keeps_it(pipeline, person, tmp_path, capsys):
+    questions = tmp_path / "questions.txt"
+    questions.write_text("\n".join(f"q{number}" for number in range(8)))
+    pipeline.invoke.side_effect = [MagicMock(content="Try QuickBooks.")] * 7 + [MagicMock(content="Try Xero.")]
+    audit.main(["run", URL, "--questions", str(questions)])
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    saved = _read(path)
+    del saved["score_decimals"]  # as saved before scores had a decimal place
+    saved["scores"]["overall_score"] = 10
+    path.write_text(json.dumps(saved))
+    capsys.readouterr()
+
+    audit.main(["rescore", str(path)])
+    output = capsys.readouterr().out
+    assert "Overall score: 10/10" in output
+    assert "Same as the saved scores." in output
+
+    assert person(path, "approve", "Fine") == 0  # its draft says 10/10, so the PDF must too
+    assert render_pdf_module.generate_pdf.call_args.kwargs["overall_score"] == 10
+
+
+def test_an_audit_saved_before_web_search_was_added_can_still_be_approved(pending, person, capsys):
+    saved = _read(pending)
+    assert "citations" not in saved["scores"]  # adding it would block the approval of every older audit
+    del saved["country"], saved["web_searches"]
+    pending.write_text(json.dumps(saved))
+
+    assert audit.main(["rescore", str(pending)]) == 0
+    output = capsys.readouterr().out
+    assert "Same as the saved scores." in output
+    assert "cite" not in output
+
+    assert person(pending, "approve", "Fine") == 0
 
 
 # --------------------------------------------------
@@ -562,7 +834,7 @@ def test_a_draft_changed_in_the_file_loses_its_review(pending, person, capsys):
 
 def test_approval_and_editing_are_blocked_when_the_scores_have_changed(pending, person, monkeypatch, capsys):
     # The scoring code changes after the draft was written
-    monkeypatch.setattr(audit, "calculate_score", lambda *inputs: 3)
+    monkeypatch.setattr(audit, "calculate_score", lambda *inputs, **options: 3)
 
     assert person(pending, "approve", "edit") == 1
 

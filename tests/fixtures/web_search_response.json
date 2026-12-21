@@ -1,0 +1,274 @@
+{
+  "content": [
+    {
+      "text": "I'll search for information about Making Tax Digital software options for sole traders.",
+      "type": "text"
+    },
+    {
+      "id": "srvtoolu_01PMy5QbGJLYRVxbH25RE5mb",
+      "caller": {
+        "type": "direct"
+      },
+      "input": {
+        "query": "Making Tax Digital Income Tax sole trader software"
+      },
+      "name": "web_search",
+      "type": "server_tool_use"
+    },
+    {
+      "caller": {
+        "type": "direct"
+      },
+      "content": [
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": null,
+          "title": "MTD for Sole Traders",
+          "type": "web_search_result",
+          "url": "https://www.getcoconut.com/mtd-software/sole-traders"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": null,
+          "title": "Making Tax Digital",
+          "type": "web_search_result",
+          "url": "https://en.wikipedia.org/wiki/Making_Tax_Digital"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": "136 days ago",
+          "title": "Free Making Tax Digital Software",
+          "type": "web_search_result",
+          "url": "https://www.sage.com/en-gb/making-tax-digital/"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": "433 days ago",
+          "title": "Free MTD Software for Sole traders and Landlords",
+          "type": "web_search_result",
+          "url": "https://monzo.com/business-banking/features/making-tax-digital"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": null,
+          "title": "Making Tax Digital 2026: Free SumUp MTD-compatible software",
+          "type": "web_search_result",
+          "url": "https://www.sumup.com/en-gb/business-account/making-tax-digital/"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": "19 days ago",
+          "title": "Making Tax Digital Software for VAT & Income Tax",
+          "type": "web_search_result",
+          "url": "https://easybooksapp.com/making-tax-digital/"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": null,
+          "title": "My Tax Digital - Free MTD Software for Income Tax & VAT",
+          "type": "web_search_result",
+          "url": "https://mytaxdigital.co.uk/"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": "125 days ago",
+          "title": "Sole trader or landlord with income of £50k+? ACT NOW on new tax rules",
+          "type": "web_search_result",
+          "url": "https://www.moneysavingexpert.com/family/making-tax-digital/"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": "237 days ago",
+          "title": "Best software for Making Tax Digital in 2026 - Gravita",
+          "type": "web_search_result",
+          "url": "https://www.gravita.com/insights/best-software-for-making-tax-digital-in-2026-for-sole-traders-and-landlords/"
+        },
+        {
+          "encrypted_content": "encrypted-content",
+          "page_age": "119 days ago",
+          "title": "Making Tax Digital for Income Tax for sole traders and landlords: step by step - GOV.UK",
+          "type": "web_search_result",
+          "url": "https://www.gov.uk/government/collections/making-tax-digital-for-income-tax-for-sole-traders-and-landlords-step-by-step"
+        }
+      ],
+      "tool_use_id": "srvtoolu_01PMy5QbGJLYRVxbH25RE5mb",
+      "type": "web_search_tool_result"
+    },
+    {
+      "text": "Based on the search results, here's what you need to know about software for Making Tax Digital for Income Tax as a sole trader:\n\n## Key Point\n\n",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "As HMRC does not provide software for Making Tax Digital for Income Tax, taxpayers must use compatible third-party software to keep digital records, s...",
+          "encrypted_index": "encrypted-index",
+          "title": "Making Tax Digital",
+          "type": "web_search_result_location",
+          "url": "https://en.wikipedia.org/wiki/Making_Tax_Digital"
+        }
+      ],
+      "text": "HMRC does not provide software for Making Tax Digital for Income Tax, so taxpayers must use compatible third-party software to keep digital records, submit quarterly updates and file their annual tax return.",
+      "type": "text"
+    },
+    {
+      "text": "\n\n## Software Options\n\nThere are several HMRC-recognised software options available for sole traders, including:\n\n**Free Options:**\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "Sage offers a completely free Making Tax Digital software; the Sage Sole Trader free plan is for non-VAT registered sole traders and landlords. ",
+          "encrypted_index": "encrypted-index",
+          "title": "Free Making Tax Digital Software",
+          "type": "web_search_result_location",
+          "url": "https://www.sage.com/en-gb/making-tax-digital/"
+        }
+      ],
+      "text": "Sage offers a completely free Making Tax Digital software; the Sage Sole Trader free plan is for non-VAT registered sole traders and landlords",
+      "type": "text"
+    },
+    {
+      "text": "\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "Our free Monzo Business Account comes with Making Tax Digital software built in as standard.\n\n",
+          "encrypted_index": "encrypted-index",
+          "title": "Free MTD Software for Sole traders and Landlords",
+          "type": "web_search_result_location",
+          "url": "https://monzo.com/business-banking/features/making-tax-digital"
+        }
+      ],
+      "text": "Monzo Business Account comes with Making Tax Digital software built in as standard",
+      "type": "text"
+    },
+    {
+      "text": "\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "**Free HMRC-recognised Making Tax Digital (MTD) for VAT & Income Tax Self Assessment**. ",
+          "encrypted_index": "encrypted-index",
+          "title": "My Tax Digital - Free MTD Software for Income Tax & VAT",
+          "type": "web_search_result_location",
+          "url": "https://mytaxdigital.co.uk/"
+        },
+        {
+          "cited_text": "Free HMRC-recognised Making Tax Digital (MTD) for VAT & Income Tax Self Assessment. ",
+          "encrypted_index": "encrypted-index",
+          "title": "My Tax Digital - Free MTD Software for Income Tax & VAT",
+          "type": "web_search_result_location",
+          "url": "https://mytaxdigital.co.uk/"
+        }
+      ],
+      "text": "My Tax Digital is free HMRC-recognised Making Tax Digital for VAT & Income Tax Self Assessment",
+      "type": "text"
+    },
+    {
+      "text": "\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "**SumUp is building a free MTD software to help sole traders comply early**.\n\n",
+          "encrypted_index": "encrypted-index",
+          "title": "Making Tax Digital 2026: Free SumUp MTD-compatible software",
+          "type": "web_search_result_location",
+          "url": "https://www.sumup.com/en-gb/business-account/making-tax-digital/"
+        }
+      ],
+      "text": "SumUp is building a free MTD software to help sole traders comply early",
+      "type": "text"
+    },
+    {
+      "text": "\n\n**Paid Options:**\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "EasyBooks is HMRC recognised software for both VAT and Income Tax, so you can use the same books for both.\n\n",
+          "encrypted_index": "encrypted-index",
+          "title": "Making Tax Digital Software for VAT & Income Tax",
+          "type": "web_search_result_location",
+          "url": "https://easybooksapp.com/making-tax-digital/"
+        }
+      ],
+      "text": "EasyBooks is HMRC recognised software for both VAT and Income Tax",
+      "type": "text"
+    },
+    {
+      "text": "\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "### Making Tax Digital using Xero\n\nXero is a full cloud-accounting platform designed for businesses from sole traders to multi-million-pound limited c...",
+          "encrypted_index": "encrypted-index",
+          "title": "Best software for Making Tax Digital in 2026 - Gravita",
+          "type": "web_search_result_location",
+          "url": "https://www.gravita.com/insights/best-software-for-making-tax-digital-in-2026-for-sole-traders-and-landlords/"
+        }
+      ],
+      "text": "Xero is a full cloud-accounting platform designed for businesses from sole traders to multi-million-pound limited companies",
+      "type": "text"
+    },
+    {
+      "text": "\n- ",
+      "type": "text"
+    },
+    {
+      "citations": [
+        {
+          "cited_text": "**Dext Solo is a digital record-capture tool designed to help sole-traders and landlords to meet their MTD for ITSA requirements** by automating docum...",
+          "encrypted_index": "encrypted-index",
+          "title": "Best software for Making Tax Digital in 2026 - Gravita",
+          "type": "web_search_result_location",
+          "url": "https://www.gravita.com/insights/best-software-for-making-tax-digital-in-2026-for-sole-traders-and-landlords/"
+        }
+      ],
+      "text": "Dext Solo is a digital record-capture tool designed to help sole-traders and landlords to meet their MTD for ITSA requirements by automating document collection and categorisation",
+      "type": "text"
+    },
+    {
+      "text": "\n\nThe best choice depends on your specific circumstances, such as whether you're VAT-registered and your income level. You should choose software that fits the way you work and meets HMRC's requirements.",
+      "type": "text"
+    }
+  ],
+  "response_metadata": {
+    "id": "msg_test",
+    "container": null,
+    "model": "claude-haiku-4-5-20251001",
+    "stop_details": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "inference_geo": "not_available",
+      "input_tokens": 11525,
+      "output_tokens": 541,
+      "output_tokens_details": null,
+      "server_tool_use": {
+        "web_fetch_requests": 0,
+        "web_search_requests": 1
+      },
+      "service_tier": "standard",
+      "speed": "standard"
+    },
+    "diagnostics": null,
+    "model_name": "claude-haiku-4-5-20251001",
+    "model_provider": "anthropic"
+  }
+}

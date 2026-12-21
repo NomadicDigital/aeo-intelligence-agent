@@ -1,9 +1,13 @@
+import json
 from unittest.mock import MagicMock
+
+import pytest
 
 from agents import report as report_module
 from agents.report import KeyImprovement, ReportOutput, calculate_score, report, score_breakdown
 from agents.visibility_analysis import VISIBILITY_MODEL
 from audit_limits import audit_limits
+from citations import citation_evidence, score_citations, score_found
 
 
 def test_calculate_score_combines_signals():
@@ -42,8 +46,24 @@ def test_calculate_score_scales_robots_points_by_crawlers_allowed():
         blocked_ai_crawlers=1,
     )
 
-    # 3 (schema) + 2 * 4/5 (robots, 4 of 5 AI crawlers allowed) = 4.6 -> 5
-    assert score == 5
+    # 3 (schema) + 2 * 4/5 (robots, 4 of 5 AI crawlers allowed)
+    assert score == 4.6
+
+
+@pytest.mark.parametrize("visibility, shown, shown_before", [
+    (87.5, "9.5", "10"),  # the first web search audit: one question missed, but shown as 10/10
+    (62.5, "8.5", "8"),  # Python rounds halves to the nearest even number, so this went down
+    (50, "8", "8"),  # never 8.0
+    (100, "10", "10"),
+    (100 / 3, "7.3", "7"),
+])
+def test_calculate_score_keeps_one_decimal_place_when_needed(visibility, shown, shown_before):
+    inputs = dict(
+        llms_txt=True, llms_full_text=False, schema=True, robots_txt=True, prospect_visibility_score=visibility,
+    )
+
+    assert str(calculate_score(**inputs)) == shown
+    assert str(calculate_score(**inputs, decimals=0)) == shown_before
 
 
 def test_score_breakdown_separates_technical_and_visibility_points():
@@ -101,12 +121,24 @@ def _base_state(**overrides):
     return state
 
 
+WEB_SEARCHES = {"best widget maker": {
+    "status": "searched", "found": [], "citations": [{"url": "https://example.com/widgets", "title": "Widgets", "cited_text": "Quote"}],
+}}
+
 DRAFT = {
     "high_level_summary": "Summary",
     "key_improvements": [{"title": "Do X", "description": "Because Y"}],
     "visibility_insight": "Insight",
     "quick_win": "Win",
 }
+
+
+def _searched_state():
+    citations = score_citations("https://example.com", {"best widget maker": 0}, WEB_SEARCHES)
+    return _base_state(
+        web_search=True, country="GB", web_searches=WEB_SEARCHES, citations=citations,
+        found_in_search=score_found("https://example.com", citations["cited"], WEB_SEARCHES),
+    )
 
 
 def test_report_returns_a_draft_and_no_pdf(monkeypatch):
@@ -125,6 +157,16 @@ def test_report_uses_the_calculated_score_not_the_models(monkeypatch):
     assert result == {"overall_score": 9, "draft": DRAFT}
     assert "9/10" in structured_llm.invoke.call_args.args[0][1]["content"]
     assert "overall_score" not in ReportOutput.model_fields
+
+
+def test_report_prompt_gives_the_score_to_one_decimal_place(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    result = report(_base_state(llms_txt={"exists": True}, prospect_visibility={"total_prospect_score": 87.5}))
+
+    assert result["overall_score"] == 9.5
+    user = structured_llm.invoke.call_args.args[0][1]["content"]
+    assert "**Overall score:** 9.5/10 (to one decimal place), made up of:" in user
 
 
 def test_report_retries_structured_output_on_validation_error(monkeypatch):
@@ -202,10 +244,51 @@ def test_report_asks_the_api_to_enforce_the_output_format(monkeypatch):
     llm.with_structured_output.assert_called_once_with(ReportOutput, method="json_schema")
 
 
+def test_report_prompt_has_the_citation_data_only_when_web_search_was_on(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    report(_base_state())
+    assert "cited" not in structured_llm.invoke.call_args.args[0][1]["content"]
+
+    state = _searched_state()
+    result = report(state)
+
+    user = structured_llm.invoke.call_args.args[0][1]["content"]
+    assert json.dumps(citation_evidence(state)) in user
+    assert '"business_website_cited_in_percent_of_answers": 100.0' in user
+    assert '"country_search_results_were_localised_to": "GB"' in user
+    assert "only mentions are part of the overall score" in user
+    assert result["overall_score"] == 5  # cited in every answer, but still 0 visibility points
+
+
+def test_report_is_told_not_to_suggest_outreach_to_competitors_only_when_web_search_was_on(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    report(_searched_state())
+    system = structured_llm.invoke.call_args.args[0][0]["content"]
+    assert "Cited websites may belong to competitors" in system
+    assert "Never suggest outreach to, or partnerships with, a competitor's website" in system
+
+    report(_base_state())
+    assert "outreach" not in structured_llm.invoke.call_args.args[0][0]["content"]
+
+
+def test_the_limits_say_what_web_search_answers_cannot_show():
+    limits = " ".join(audit_limits("model-x", True))
+
+    for other in ("ChatGPT", "Perplexity", "Gemini", "Google AI Overviews", "the Claude app"):
+        assert other in limits
+    assert "model-x, through the Claude API with web search on" in limits
+    assert "Results can change from day to day" in limits
+    assert "not why it was chosen" in limits
+    assert "can't show why a website wasn't found" in limits
+    assert "training data" not in limits
+
+
 def test_report_prompt_contains_every_shared_limit(monkeypatch):
     structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
 
-    report(_base_state(web_search=True))
+    report(_searched_state())
 
     user = structured_llm.invoke.call_args.args[0][1]["content"]
     for limit in audit_limits(VISIBILITY_MODEL, True):

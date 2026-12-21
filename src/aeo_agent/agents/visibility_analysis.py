@@ -2,13 +2,14 @@ from state import AgentState
 import logging
 from typing import Any, Dict, List
 from brand_matching import is_mentioned
+from citations import score_citations, score_found
 from langchain_anthropic import ChatAnthropic
+from web_search import ask_with_web_search, web_search_tool
 
 logger = logging.getLogger(__name__)
 
-# How visibility is measured, as stated in the PDF, the report prompt and saved audits.
+# The model that is asked, as stated in the PDF, the report prompt and saved audits.
 VISIBILITY_MODEL = "claude-haiku-4-5-20251001"
-WEB_SEARCH = False  # describes the call below, which has no search tool; it doesn't turn search on
 
 
 def score_answers(
@@ -57,15 +58,25 @@ def score_answers(
 def visibility_analysis(state:AgentState) -> AgentState:
     """
     Asks the model each question and scores how often the prospect and its
-    competitors are mentioned in the answers.
+    competitors are mentioned in the answers. If the audit has web search on, the
+    model can search before it answers, and what it searched is recorded.
     """
     answers = {}
     failures = {}
+    web_searches = {}
+    web_search = state.get('web_search', False)
     llm = ChatAnthropic(model=VISIBILITY_MODEL, temperature=0)
+    if web_search:
+        llm = llm.bind_tools([web_search_tool(state.get('country'))])
     for query in state['core_queries']:
         try:
             logger.debug("Querying visibility for: %s", query)
-            answer = llm.invoke([{"role": "user", "content": query}]).content
+            if web_search:
+                answer, failure, web_searches[query] = ask_with_web_search(llm, query)
+                if failure:
+                    raise ValueError(failure)
+            else:
+                answer = llm.invoke([{"role": "user", "content": query}]).content
             logger.debug("Response: %s", answer)
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("the model returned no text")
@@ -83,9 +94,14 @@ def visibility_analysis(state:AgentState) -> AgentState:
     )
 
     final_update['raw_answers'] = answers
+    final_update['web_searches'] = web_searches
+    if web_search:
+        mentioned = final_update['prospect_visibility']['query_breakdown']
+        citations = score_citations(state['input_url'], mentioned, web_searches)
+        final_update['citations'] = citations
+        final_update['found_in_search'] = score_found(state['input_url'], citations['cited'], web_searches)
     # Saved with the results, so a PDF made later states what was really used
     final_update['visibility_model'] = VISIBILITY_MODEL
-    final_update['web_search'] = WEB_SEARCH
 
     if failures:
         final_update['errors'] = [

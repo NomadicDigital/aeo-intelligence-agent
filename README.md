@@ -53,9 +53,9 @@ START
 
 **technical_audit** — Checks `robots.txt` for explicit AI crawler rules across 5 major bots (GPTBot, ClaudeBot, PerplexityBot, Google-Extended, OAI-SearchBot); probes for `llms.txt` and `llms-full.txt`; parses structured schema markup (JSON-LD) from raw HTML.
 
-**visibility_analysis** — Uses Claude as the measurement instrument. Each generated query is fired as a real conversation; the agent checks whether the business (and each competitor) appears in the response. Produces a per-query breakdown and an aggregate visibility score.
+**visibility_analysis** — Uses Claude as the measurement instrument. Each generated query is fired as a real conversation; the agent checks whether the business (and each competitor) appears in the response. Produces a per-query breakdown and an aggregate visibility score. Local audits can turn on web search, which also records the sources each answer cites (see [What each mode measures](#what-each-mode-measures)).
 
-**report** — Calculates the score in code, then synthesises all signals into a draft via an LLM prompt. The model explains the score but can't change it.
+**report** — Calculates the score in code, to one decimal place, then synthesises all signals into a draft via an LLM prompt. The model explains the score but can't change it.
 
 **reviewer** (local only) — Checks each claim in the draft against the audit's evidence and marks it supported, unsupported or contradicted. It can't change the draft or the score. Code checks that every claim it quotes is really in the draft. If the review fails, the draft counts as not reviewed, never as passed.
 
@@ -118,7 +118,28 @@ The first pipeline ran on GitHub Actions and authenticated to GCP with a service
 
 **5. Using the LLM as the measurement instrument**
 
-Measuring AI visibility means asking: *does this AI mention my client when answering a relevant question?* The most direct way to test that is to actually ask the AI. The `visibility_analysis` agent fires each query against Claude and checks for brand name mentions in the response. This is deliberately naïve — it measures one model, not all answer engines — but it is the only approach that captures the real signal (what the AI says) rather than a proxy (crawl access, structured data). The PDF names the model, says web search was off and gives the number of questions scored.
+Measuring AI visibility means asking: *does this AI mention my client when answering a relevant question?* The most direct way to test that is to actually ask the AI. The `visibility_analysis` agent fires each query against Claude and checks for brand name mentions in the response. This is deliberately naïve — it measures one model, not all answer engines — but it is the only approach that captures the real signal (what the AI says) rather than a proxy (crawl access, structured data). The PDF names the model, says whether web search was on and gives the number of questions scored.
+
+---
+
+## What Each Mode Measures
+
+| | Web search off (default, and always in the API) | Web search on (`--web-search`, local audits only) |
+|---|---|---|
+| **What it asks** | What does the model say from its training? | What does the model say, and which websites does it cite, when it can search the web? |
+| **Mentions** | Counted | Counted, in the final answer only |
+| **Citations** | None: there are no sources | Counted separately, and never part of the score |
+| **Can a website change show up?** | No, not until a newer model is trained on it | It can, but results also change from day to day, so one repeat can't prove the change worked |
+
+Both ask one model, Claude Haiku 4.5, through the API. Neither shows what ChatGPT, Perplexity, Gemini, Google AI Overviews or the Claude app would say.
+
+With web search on:
+
+- **Claude decides whether to search.** The question is sent exactly as written, with no instruction to search, no brand name and no list of preferred sites. Each question is recorded as searched, answered without searching, or failed.
+- **A question fails** if every search returned an error or the answer wasn't finished. It is left out of the percentages, not counted as "not mentioned".
+- **A citation counts for the prospect** if it links to the audited hostname or a subdomain of it. For `quickbooks.intuit.com`, that excludes `turbotax.intuit.com`. Pages that a search found but the answer didn't cite aren't counted.
+- **Found in search is counted separately.** A site that was found but not cited is a different problem from one that no search returned. Neither changes the score, and the audit can't show the reason for either.
+- **A citation shows which source was used, not why it was chosen.**
 
 ---
 
@@ -126,7 +147,7 @@ Measuring AI visibility means asking: *does this AI mention my client when answe
 
 **Cloud Run over a persistent server** — AEO audits are bursty and low-volume. A scale-to-zero container means £0 at idle; the cold-start penalty (~2–3s) is immaterial against a 60–90s pipeline.
 
-**Claude as judge over crawl-based visibility** — Scraping AI search results is fragile (paywalls, bot detection, rapidly changing UIs). Querying a model directly is simpler and more repeatable. The tradeoff is what it measures: one model's answers from its training data, with web search off. That is not what people see in AI search products, which can search the web and use other models. Web search and multi-model support are the natural next steps.
+**Claude as judge over crawl-based visibility** — Scraping AI search results is fragile (paywalls, bot detection, rapidly changing UIs). Querying a model directly is simpler and more repeatable. The tradeoff is what it measures: one model's answers. By default they come from its training data, and local audits can turn on web search. Neither is what people see in AI search products, which use other models and their own search. Multi-model support is the natural next step.
 
 **FileResponse over object storage** — Reports are single-use and user-specific. Storing them in GCS or S3 adds infrastructure, access-control complexity, and a retention policy for no user benefit. Generating in-container and streaming the binary response is simpler and has the same UX outcome.
 
@@ -154,16 +175,20 @@ src/aeo_agent/
 ├── audit.py                    # Local command: run, approve and re-score audits
 ├── audit_limits.py             # What the audit didn't measure, shared by report and reviewer
 ├── brand_matching.py           # Whole-word brand and alias matching
+├── citations.py                # Which websites the answers cite, and whether search found the prospect's
 ├── graph.py                    # LangGraph pipeline definition
 ├── main.py                     # FastAPI entry point, auth, CORS
 ├── pdf_generator.py            # WeasyPrint rendering
-└── state.py                    # Shared AgentState schema
+├── state.py                    # Shared AgentState schema
+└── web_search.py               # Asks a question with web search on and records the searches
 questions/
-└── quickbooks_uk.txt           # Fixed questions for repeatable audits
+├── quickbooks_uk.txt           # Fixed questions for repeatable audits
+└── quickbooks_uk_competitors.txt  # Fixed competitors, by brand name
 tests/
 ├── test_api.py                 # FastAPI endpoint tests (mocked)
 ├── test_audit.py               # Local command + full pipeline tests (mocked)
 ├── test_brand_matching.py      # Brand and alias matching tests
+├── test_citations.py           # Citation matching and counting tests
 ├── test_graph.py               # Graph topology tests
 ├── test_pdf_generator.py       # PDF template tests
 ├── test_render_pdf.py          # PDF node unit tests
@@ -172,6 +197,9 @@ tests/
 ├── test_reviewer.py            # Reviewer unit tests
 ├── test_technical_audit.py     # Technical audit unit tests
 ├── test_visibility_analysis.py # Visibility agent unit tests
+├── test_web_search.py          # Reading web search responses
+├── web_search_responses.py     # Builds responses for the web search tests
+├── fixtures/                   # A real web search response, without its encrypted content
 └── test_pipeline_smoke.py      # Full end-to-end smoke test (excluded from CI)
 Dockerfile                      # python:3.14-slim + pango
 cloudbuild.yaml                 # Test → build → push → Cloud Run deploy
@@ -216,6 +244,10 @@ curl -X POST http://localhost:8000/generate_report \
 # Audit a URL with a fixed set of questions (calls paid APIs)
 python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt
 
+# The same audit with fixed competitors and web search on, localised to the UK (costs more)
+python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt \
+  --competitors questions/quickbooks_uk_competitors.txt --web-search --country GB
+
 # Read the draft and its review, then type approve, edit or reject
 python src/aeo_agent/audit.py review outputs/<file>.json
 
@@ -223,7 +255,9 @@ python src/aeo_agent/audit.py review outputs/<file>.json
 python src/aeo_agent/audit.py rescore outputs/<file>.json
 ```
 
-`run` saves the questions, raw answers, failures, scores, draft and review as JSON in `outputs/`. It doesn't create a PDF. Without `--questions` it generates new questions each time, so use a fixed file to compare audits over time. The API never saves audits.
+`run` saves the questions, raw answers, failures, scores, draft and review as JSON in `outputs/`. It doesn't create a PDF. Without `--questions` it generates new questions each time, and without `--competitors` new competitors, so use fixed files to compare audits over time. List competitors by brand ("Sage", not "Sage 50"): a name only matches answers that contain all of it. The API never saves audits.
+
+`--web-search` allows up to three searches for each question, at $10 per 1,000 searches plus the tokens for the results. `--country` takes a two-letter ISO code (the United Kingdom is `GB`) and only works with `--web-search`. The audit file also saves each question's search queries, pages found, citations and error codes.
 
 `review` needs an interactive terminal, and has no flag to skip the decision:
 

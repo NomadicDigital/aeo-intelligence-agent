@@ -63,7 +63,7 @@ async def generate_report(request: ReportRequest, _ = Security(require_api_key))
     url_str = str(request.url)
 
     try:
-        result = await graph_app.ainvoke(initial_state(url_str))
+        result = await graph_app.ainvoke(initial_state(url_str, web_search=False))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Report generation failed: {e}") from e
 
