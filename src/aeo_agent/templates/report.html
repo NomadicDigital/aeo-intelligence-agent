@@ -98,7 +98,8 @@
   .insight__label { font-family: 'IBM Plex Mono', monospace; font-size: 10px; letter-spacing: .14em; color: #4f46e5; margin-bottom: 9px; }
   .insight p { font-size: 12.5px; line-height: 1.55; color: #3f3f46; margin: 0; text-wrap: pretty; }
 
-  .vis__head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  .vis__head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; }
+  .vis__method { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; color: #6b7280; margin-bottom: 10px; }
   .vis__count { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: .06em; color: #a1a1aa; }
   .bar { padding: 8px 0 7px; border-bottom: 1px solid #eeeef1; }
   .bar__top { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
@@ -228,8 +229,9 @@
     <div>
       <div class="vis__head">
         <span class="eyebrow">AI VISIBILITY</span>
-        <span class="vis__count">{% if failed_count %}{{ query_count }} QUERIES SCORED · {{ failed_count }} FAILED{% else %}{{ query_count }} BENCHMARK QUERIES{% endif %}</span>
+        <span class="vis__count">{{ query_count }} QUERIES SCORED{% if failed_count %} · {{ failed_count }} FAILED{% endif %}</span>
       </div>
+      <div class="vis__method">Model: {{ visibility_model }} · Web search: {{ 'on' if web_search else 'off' }}</div>
 
       <div class="bar bar--self">
         <div class="bar__top"><span class="bar__name">{{ business_name }}</span><span class="bar__pct">{{ prospect_score }}%</span></div>

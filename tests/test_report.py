@@ -1,7 +1,8 @@
 from unittest.mock import MagicMock
 
 from agents import report as report_module
-from agents.report import ReportOutput, calculate_score, report
+from agents.report import ReportOutput, calculate_score, report, score_breakdown
+from agents.visibility_analysis import VISIBILITY_MODEL, WEB_SEARCH
 
 
 def test_calculate_score_combines_signals():
@@ -42,6 +43,18 @@ def test_calculate_score_scales_robots_points_by_crawlers_allowed():
 
     # 3 (schema) + 2 * 4/5 (robots, 4 of 5 AI crawlers allowed) = 4.6 -> 5
     assert score == 5
+
+
+def test_score_breakdown_separates_technical_and_visibility_points():
+    technical, visibility = score_breakdown(
+        llms_txt=True,
+        llms_full_text=False,
+        schema=True,
+        robots_txt=True,
+        prospect_visibility_score=50,
+    )
+
+    assert (technical, visibility) == (6, 2)
 
 
 def _extraction(**overrides):
@@ -173,3 +186,30 @@ def test_report_skips_llm_and_pdf_when_every_question_failed(monkeypatch):
     generate_pdf.assert_not_called()
     assert "pdf_path" not in result
     assert "all 1 visibility questions failed" in result["errors"][0]
+
+
+def test_report_prompt_includes_the_breakdown_and_the_limits_of_the_audit(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+    generate_pdf = MagicMock(return_value="/tmp/report.pdf")
+    monkeypatch.setattr(report_module, "generate_pdf", generate_pdf)
+
+    report(_base_state(
+        llms_txt={"exists": True},
+        prospect_visibility={"total_prospect_score": 50, "query_breakdown": {"q1": 1, "q2": 0}},
+    ))
+
+    system, user = [message["content"] for message in structured_llm.invoke.call_args.args[0]]
+    assert "Technical points: 6/6" in user
+    assert "Visibility points: 2/4" in user
+    assert f"one model's training data ({VISIBILITY_MODEL}, web search off), not live AI search" in user
+    assert "Only the submitted page was read" in user
+    assert "Competitor websites weren't audited" in user
+    assert "isn't blocked from the whole site" in user
+    assert "Never call it a technical score" in system
+    assert "Never present them as all AI search" in system
+    assert "Never state or suggest a cause that wasn't measured" in system
+    assert "Present recommendations as things to test" in system
+
+    # The PDF names the model and web search status that were actually used
+    assert generate_pdf.call_args.kwargs["visibility_model"] == VISIBILITY_MODEL
+    assert generate_pdf.call_args.kwargs["web_search"] is WEB_SEARCH

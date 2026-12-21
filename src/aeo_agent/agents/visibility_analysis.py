@@ -6,7 +6,9 @@ from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
 
+# How visibility is measured, as stated in the PDF, the report prompt and saved audits.
 VISIBILITY_MODEL = "claude-haiku-4-5-20251001"
+WEB_SEARCH = False  # describes the call below, which has no search tool; it doesn't turn search on
 
 
 def score_answers(

@@ -32,6 +32,8 @@ def generate_pdf(
     schema: dict,
     prospect_visibility: dict,
     competitor_visibility: dict,
+    visibility_model: str,
+    web_search: bool,
 ) -> str:
     """Render the Jinja2 HTML template and write a PDF. Returns the output file path."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -73,6 +75,8 @@ def generate_pdf(
         query_count=query_count,
         failed_count=failed_count,
         competitor_bars=competitor_bars,
+        visibility_model=visibility_model,
+        web_search=web_search,
         generated_date=datetime.now().strftime("%d %B %Y"),
     )
 

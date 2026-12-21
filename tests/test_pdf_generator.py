@@ -14,7 +14,7 @@ def render(monkeypatch, tmp_path):
     monkeypatch.setattr(pdf_generator, "HTML", html)
     monkeypatch.setattr(pdf_generator, "REPORTS_DIR", tmp_path)
 
-    def _render(prospect_visibility, business_name="Acme Co", input_url="https://example.com"):
+    def _render(prospect_visibility, business_name="Acme Co", input_url="https://example.com", web_search=False):
         pdf_generator.generate_pdf(
             business_name=business_name,
             input_url=input_url,
@@ -29,6 +29,8 @@ def render(monkeypatch, tmp_path):
             schema={"exists": True},
             prospect_visibility=prospect_visibility,
             competitor_visibility={"Widget Corp": 50.0},
+            visibility_model="model-x",
+            web_search=web_search,
         )
         return html.call_args.kwargs["string"]
 
@@ -48,8 +50,18 @@ def test_pdf_shows_how_many_questions_failed(render):
 def test_pdf_does_not_mention_failures_when_there_are_none(render):
     html = render({"total_prospect_score": 50.0, "query_breakdown": {"q1": 1, "q2": 0}, "failed_queries": {}})
 
-    assert "2 BENCHMARK QUERIES" in html
+    assert "2 QUERIES SCORED" in html
     assert "FAILED" not in html
+
+
+@pytest.mark.parametrize("web_search, expected", [(False, "off"), (True, "on")])
+def test_pdf_states_the_model_and_web_search_status(render, web_search, expected):
+    html = render(
+        {"total_prospect_score": 50.0, "query_breakdown": {"q1": 1, "q2": 0}, "failed_queries": {}},
+        web_search=web_search,
+    )
+
+    assert f"Model: model-x · Web search: {expected}" in html
 
 
 @pytest.mark.parametrize("business_name, input_url", [

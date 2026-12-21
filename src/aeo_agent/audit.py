@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from agents.report import calculate_score
-from agents.visibility_analysis import VISIBILITY_MODEL, score_answers
+from agents.visibility_analysis import VISIBILITY_MODEL, WEB_SEARCH, score_answers
 from graph import app as graph_app
 from state import initial_state
 
@@ -69,7 +69,7 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
         "url": result["input_url"],
         "date": datetime.now().astimezone().isoformat(timespec="seconds"),
         "model": VISIBILITY_MODEL,
-        "web_search": False,
+        "web_search": WEB_SEARCH,
         "business_name": result["business_name"],
         "brand_aliases": result["brand_aliases"],
         "competitors": result["competitors"],

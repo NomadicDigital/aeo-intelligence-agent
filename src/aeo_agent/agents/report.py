@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from langchain_anthropic import ChatAnthropic
 from pdf_generator import generate_pdf
 from agents.technical_audit import AI_CRAWLERS
+from agents.visibility_analysis import VISIBILITY_MODEL, WEB_SEARCH
 
 logger = logging.getLogger(__name__)
 
@@ -12,33 +13,94 @@ MAX_REPORT_ATTEMPTS = 3
 
 
 class KeyImprovement(BaseModel):
-    title: str = Field(description="A punchy 3-6 word title for this improvement")
-    description: str = Field(description="1-2 sentence explanation of the improvement and its impact on AEO visibility")
+    title: str = Field(description="A punchy 3-6 word title for this change to test")
+    description: str = Field(description="1-2 sentences: the change to test and the audit result that prompted it. Don't promise or predict an effect on visibility.")
 
 
 class ReportOutput(BaseModel):
-    key_improvements: List[KeyImprovement] = Field(description="Exactly 3 key improvements the website can make to improve AEO, ranked by impact.")
-    high_level_summary: str = Field(description="1 concise paragraph giving a high level summary of the information in the report and the brand's overall performance")
-    visibility_insight: str = Field(description="1 sentence comparing the prospect's visibility to the competitor's")
-    quick_win: str = Field(description="Identify and concisely describe the single most impactful thing the client do today to improve AEO performance")
+    key_improvements: List[KeyImprovement] = Field(description="Exactly 3 changes worth testing on the website, the most worthwhile test first.")
+    high_level_summary: str = Field(description="1 concise paragraph giving a high level summary of the measured results and what the overall score is made of")
+    visibility_insight: str = Field(description="1 sentence comparing the prospect's visibility to the competitors' in the answers tested, without explaining the difference")
+    quick_win: str = Field(description="Concisely describe the one change to test first, and what to measure again afterwards")
 
-def calculate_score(llms_txt, llms_full_text, schema, robots_txt, prospect_visibility_score, blocked_ai_crawlers=0):
+
+# What the report may and may not say. The audit measures how often one model
+# mentions a brand; it doesn't measure why.
+REPORT_RULES = """
+Follow these rules in every field:
+- Only state what the audit data shows.
+- The overall score covers technical checks and visibility. Never call it a technical score.
+- The results describe the answers one model gave to these questions. Never present them as all AI search.
+- Never state or suggest a cause that wasn't measured, for the prospect or its competitors, even with words such as "likely" or "suggests".
+- Present recommendations as things to test. Never say or imply that they will improve visibility.
+"""
+
+
+def score_breakdown(llms_txt, llms_full_text, schema, robots_txt, prospect_visibility_score, blocked_ai_crawlers=0):
     """
-    This function calculates the overall score out of 10 from the outputs of the Technical Audit & Visbility analysis
-    agents. It is the only source of the score: the model explains it but can't change it.
+    This function calculates the two parts of the score from the outputs of the Technical Audit & Visbility analysis
+    agents: technical points (out of 6) and visibility points (out of 4).
     """
-    score = 0
+    technical = 0
     if llms_txt or llms_full_text:
-        score+=1
+        technical+=1
     if schema:
-        score+=3
+        technical+=3
     if robots_txt:
         # Only award the robots.txt points for AI crawlers it lets in
         allowed_share = (len(AI_CRAWLERS) - blocked_ai_crawlers) / len(AI_CRAWLERS)
-        score+=2 * allowed_share
-    visbility_optimisation_score = (prospect_visibility_score / 100)*4
-    score += visbility_optimisation_score
-    return round(score)
+        technical+=2 * allowed_share
+    visibility = (prospect_visibility_score / 100)*4
+    return technical, visibility
+
+
+def calculate_score(*args, **kwargs):
+    """
+    The overall score out of 10, from the same inputs as score_breakdown. It is the only source of the score: the
+    model explains it but can't change it.
+    """
+    return round(sum(score_breakdown(*args, **kwargs)))
+
+
+def build_user_prompt(state, overall_score, technical_points, visibility_points) -> str:
+    """Gives the model the audit's results, how the score is made up and what the audit didn't measure."""
+    visibility = state['prospect_visibility']
+    robots_txt = state['robots_txt']
+    if WEB_SEARCH:
+        answer_source = f"The answers came from one model, {VISIBILITY_MODEL}, with web search on."
+    else:
+        answer_source = (
+            f"The answers came from one model's training data ({VISIBILITY_MODEL}, web search off), not live AI search."
+        )
+    return f"""
+        Here is the data for your analysis:
+
+        **Business:** {state['business_name']}
+        **Description:** {state['description']}
+
+        **Robots.txt:** Exists: {robots_txt.get('exists')} | AI crawlers allowed: {robots_txt.get('allowed_ai_crawlers', [])} | AI crawlers blocked from the whole site: {robots_txt.get('blocked_ai_crawlers', [])}
+        **LLMs.txt:** Exists: {state['llms_txt'].get('exists')}
+        **LLMs-full.txt:** Exists: {state['llms_full_txt'].get('exists')}
+        **Schema:** Exists: {state['schema'].get('exists')} | Types found: {state['schema'].get('schema_type', [])}
+
+        **Prospect's visibility:** {visibility.get('total_prospect_score')}% of answered questions
+        **Mentioned in each answer (1 = yes, 0 = no):** {visibility.get('query_breakdown', {})}
+        **Questions that failed and are excluded from every percentage:** {len(visibility.get('failed_queries', {}))}
+        **Competitor visibility:** {state['competitor_visibility']}
+
+        **Overall score:** {overall_score}/10, rounded from:
+        - Technical points: {technical_points:g}/6 (schema 3, robots.txt access for AI crawlers 2, llms.txt or llms-full.txt 1)
+        - Visibility points: {visibility_points:g}/4
+
+        **Limits of this audit:**
+        - {answer_source}
+        - Only the submitted page was read, not the whole site.
+        - Competitor websites weren't audited.
+        - "Allowed" in the robots.txt check means the crawler isn't blocked from the whole site. Some paths may still be blocked.
+
+        Please generate the report based on this data. The overall score is final: explain what
+        led to it, and never state or suggest a different score.
+        """
 
 
 def invoke_structured_report_with_retry(structured_llm, messages, max_attempts=MAX_REPORT_ATTEMPTS):
@@ -81,7 +143,7 @@ def report(state:AgentState) -> AgentState:
         ]}
 
     # Step 1: Calculate the score
-    overall_score = calculate_score(
+    score_inputs = (
         state.get('llms_txt', {}).get('exists', False),
         state.get('llms_full_txt', {}).get('exists', False),
         state.get('schema', {}).get('exists', False),
@@ -89,6 +151,7 @@ def report(state:AgentState) -> AgentState:
         state.get('prospect_visibility', {}).get('total_prospect_score', 0),
         len(state.get('robots_txt', {}).get('blocked_ai_crawlers', [])),
     )
+    overall_score = calculate_score(*score_inputs)
 
     try:
         llm = ChatAnthropic(model="claude-sonnet-5", max_tokens=4000)
@@ -99,32 +162,11 @@ def report(state:AgentState) -> AgentState:
                 You have been passed numerous data points about a prospect's business, website and current AEO visibility. I've also included information about their competitor's performance. 
                 Please analyse the data and produce a report based on the prospect's current optimisation levels and potential improvements.
                 """
+                + REPORT_RULES
             )
         
-        user_prompt = f"""
-        Here is the data for your analysis:
+        user_prompt = build_user_prompt(state, overall_score, *score_breakdown(*score_inputs))
 
-        **Business:** {state['business_name']}
-        **Description:** {state['description']}
-
-        **Robots.txt:** Exists: {state['robots_txt'].get('exists')} | Blocked crawlers: {state['robots_txt'].get('blocked_ai_crawlers', [])}
-        **LLMs.txt:** Exists: {state['llms_txt'].get('exists')}
-        **LLMs-full.txt:** Exists: {state['llms_full_txt'].get('exists')}
-        **Schema:** Exists: {state['schema'].get('exists')} | Types found: {state['schema'].get('schema_type', [])}
-
-        **Prospect's visibility:** {visibility.get('total_prospect_score')}% of answered questions
-        **Mentioned in each answer (1 = yes, 0 = no):** {visibility.get('query_breakdown', {})}
-        **Questions that failed and are excluded from every percentage:** {len(failed_queries)}
-        **Competitor visibility:** {state['competitor_visibility']}
-
-        **Overall score:** {overall_score}/10
-        The score is made up of: schema (3 points), robots.txt access for AI crawlers (up to 2),
-        llms.txt or llms-full.txt (1) and AI visibility (up to 4).
-
-        Please generate the report based on this data. The overall score is final: explain what
-        led to it, and never state or suggest a different score.
-        """
-        
         logger.info("Passing context data into structured Claude model")
         extraction: ReportOutput = invoke_structured_report_with_retry(structured_llm, [
             {"role": "system", "content": system_prompt},
@@ -163,6 +205,8 @@ def report(state:AgentState) -> AgentState:
                 schema=state.get("schema", {}),
                 prospect_visibility=state.get("prospect_visibility", {}),
                 competitor_visibility=state.get("competitor_visibility", {}),
+                visibility_model=VISIBILITY_MODEL,
+                web_search=WEB_SEARCH,
             )
             logger.info("PDF saved to: %s", pdf_path)
             result["pdf_path"] = pdf_path
