@@ -67,6 +67,7 @@ async def generate_report(request: ReportRequest, _ = Security(require_api_key))
             "email": "",
             "errors": [],
             "business_name": "",
+            "brand_aliases": [],
             "description": "",
             "competitors": [],
             "core_queries": [],

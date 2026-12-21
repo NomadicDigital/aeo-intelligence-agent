@@ -1,10 +1,11 @@
 from state import AgentState
 import logging
 import os
+import re
 from dotenv import load_dotenv
 from firecrawl import Firecrawl
 from pydantic import BaseModel, Field
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import time
 import random
 from langchain_anthropic import ChatAnthropic
@@ -31,9 +32,27 @@ def get_crawler_app() -> Firecrawl:
 
 class ResearchExtraction(BaseModel):
     business_name: str = Field(description="The formal or highly recognizable name of the business.")
+    brand_aliases: List[str] = Field(description="Other names people commonly use for this exact brand, such as a short form or abbreviation (e.g. 'BA' for 'British Airways'). Every alias must identify this brand on its own. Never include a parent company, a sister brand or a generic term (e.g. not 'IAG', 'Iberia' or 'airline' for 'British Airways'). Return an empty list if there are none.")
+    parent_company: Optional[str] = Field(default=None, description="The company that owns this brand, if it is a different entity from the brand itself (e.g. 'IAG' for 'British Airways'). Otherwise null.")
     description: str = Field(description="A 2-3 sentence summary of what the business does, their target market, and value proposition.")
     competitors: List[str] = Field(description="Identify 3-5 key competitors in their space based on the scraped content.")
     core_queries: List[str] = Field(description="List 5-8 conversational search queries prospects would use to find this service on LLMS. Do not mention the brand, instead let it be non-branded queries. (e.g., 'What is the best custom software agency in London?')")
+
+LEGAL_SUFFIX = re.compile(r"[,\s]+(inc|ltd|limited|llc|plc|corp|corporation)\.?$")
+
+
+def clean_aliases(aliases: List[str], parent_company: Optional[str]) -> List[str]:
+    """
+    Drops blank aliases and any alias that is just the parent company's name, in
+    case the model lists it despite being told not to. Counting "Intuit" as a
+    mention of QuickBooks would overstate its visibility.
+    """
+    def normalise(name):
+        return LEGAL_SUFFIX.sub("", name.strip().lower())
+
+    parent = normalise(parent_company or "")
+    return [a.strip() for a in aliases if a.strip() and normalise(a) != parent]
+
 
 def request_with_retry(url, max_retries=MAX_SCRAPE_RETRIES):
     """
@@ -117,13 +136,15 @@ def research(state:AgentState) -> AgentState:
         ])
 
         logger.info(
-            "Research extraction successful: business=%s competitors=%s",
+            "Research extraction successful: business=%s aliases=%s competitors=%s",
             extraction.business_name,
+            extraction.brand_aliases,
             extraction.competitors,
         )
 
         return {
             "business_name": extraction.business_name,
+            "brand_aliases": clean_aliases(extraction.brand_aliases, extraction.parent_company),
             "description": extraction.description,
             "competitors": extraction.competitors,
             "core_queries": extraction.core_queries,

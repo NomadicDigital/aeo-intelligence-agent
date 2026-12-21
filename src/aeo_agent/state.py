@@ -11,6 +11,7 @@ class AgentState(TypedDict):
 
     # Research
     business_name: str
+    brand_aliases: List[str]
     description: str
     competitors: List[str]
     core_queries: List[str]

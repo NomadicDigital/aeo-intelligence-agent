@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 from firecrawl.v2.types import Document, DocumentMetadata
 
 from agents import research as research_module
-from agents.research import research
+from agents.research import ResearchExtraction, research
 
 
 def _scrape_response(markdown="content", raw_html="<html></html>", status_code=200, title="Biz", description="desc"):
@@ -54,8 +54,9 @@ def _stub_llm(monkeypatch, extraction=None, side_effect=None):
 
 def test_research_success_returns_extracted_fields(monkeypatch):
     _stub_crawler(monkeypatch)
-    extraction = MagicMock(
+    extraction = ResearchExtraction(
         business_name="Acme Co",
+        brand_aliases=["Acme"],
         description="A widget maker",
         competitors=["Widget Corp"],
         core_queries=["best widget maker"],
@@ -65,9 +66,26 @@ def test_research_success_returns_extracted_fields(monkeypatch):
     result = research({"input_url": "https://example.com"})
 
     assert result["business_name"] == "Acme Co"
+    assert result["brand_aliases"] == ["Acme"]
     assert result["competitors"] == ["Widget Corp"]
     assert result["raw_html"] == "<html></html>"
     assert "errors" not in result
+
+
+def test_research_returns_aliases_without_the_parent_company(monkeypatch):
+    _stub_crawler(monkeypatch)
+    _stub_llm(monkeypatch, extraction=ResearchExtraction(
+        business_name="Intuit QuickBooks",
+        brand_aliases=["QuickBooks", "intuit", " "],
+        parent_company="Intuit Inc.",
+        description="Accounting software",
+        competitors=["Xero"],
+        core_queries=["best accounting software"],
+    ))
+
+    result = research({"input_url": "https://quickbooks.intuit.com/uk/"})
+
+    assert result["brand_aliases"] == ["QuickBooks"]
 
 
 def test_research_returns_error_when_scrape_raises(monkeypatch):
@@ -113,8 +131,9 @@ def test_research_retries_retryable_status_with_backoff(monkeypatch):
         scrape=MagicMock(side_effect=[_document(503), _document(503), _document(200)]),
     )
     delays = _stub_sleep(monkeypatch)
-    _stub_llm(monkeypatch, extraction=MagicMock(
+    _stub_llm(monkeypatch, extraction=ResearchExtraction(
         business_name="Acme Co",
+        brand_aliases=["Acme"],
         description="A widget maker",
         competitors=["Widget Corp"],
         core_queries=["best widget maker"],

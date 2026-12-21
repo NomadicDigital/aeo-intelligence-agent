@@ -1,5 +1,6 @@
 from state import AgentState
 import logging
+from brand_matching import is_mentioned
 from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
@@ -9,19 +10,20 @@ def visibility_analysis(state:AgentState) -> AgentState:
     query_breakdown = {}
     competitor_mentions = {comp: 0 for comp in state['competitors']}
     errors = []
+    prospect_names = [state['business_name'], *state.get('brand_aliases', [])]
     llm = ChatAnthropic(model="claude-haiku-4-5-20251001", temperature=0)
     for query in state['core_queries']:
         try:
             logger.debug("Querying visibility for: %s", query)
             response = llm.invoke([{"role": "user", "content": query}])
             logger.debug("Response: %s", response.content)
-            if state['business_name'].lower() in response.content.lower():
+            if is_mentioned(prospect_names, response.content):
                 query_breakdown[query] = 1
                 prospect_mentions+=1
             else:
                 query_breakdown[query] = 0
             for competitor in state['competitors']:
-                if competitor.lower() in response.content.lower():
+                if is_mentioned([competitor], response.content):
                     competitor_mentions[competitor] +=1
 
         except Exception as e:
