@@ -1,54 +1,92 @@
 from state import AgentState
 import logging
+from typing import Any, Dict, List
+from brand_matching import is_mentioned
 from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
 
+# How visibility is measured, as stated in the PDF, the report prompt and saved audits.
+VISIBILITY_MODEL = "claude-haiku-4-5-20251001"
+WEB_SEARCH = False  # describes the call below, which has no search tool; it doesn't turn search on
+
+
+def score_answers(
+    business_name: str,
+    brand_aliases: List[str],
+    competitors: List[str],
+    answers: Dict[str, str],
+    failures: Dict[str, str],
+) -> Dict[str, Any]:
+    """
+    Works out visibility percentages from the questions that were answered. Failed
+    questions are listed but not scored: no answer is not the same as "not
+    mentioned". If every question failed there is nothing to measure, so the score
+    is None rather than 0.
+    """
+    prospect_names = [business_name, *brand_aliases]
+    query_breakdown = {
+        question: int(is_mentioned(prospect_names, answer))
+        for question, answer in answers.items()
+    }
+
+    if answers:
+        prospect_score = sum(query_breakdown.values()) / len(answers) * 100
+        competitor_scores = {
+            comp: sum(is_mentioned([comp], answer) for answer in answers.values()) / len(answers) * 100
+            for comp in competitors
+        }
+    elif failures:
+        prospect_score = None
+        competitor_scores = {}
+    else:
+        # No questions were asked at all
+        prospect_score = 0
+        competitor_scores = {comp: 0 for comp in competitors}
+
+    return {
+        "prospect_visibility": {
+            "total_prospect_score": prospect_score,
+            "query_breakdown": query_breakdown,
+            "failed_queries": failures,
+        },
+        "competitor_visibility": competitor_scores,
+    }
+
+
 def visibility_analysis(state:AgentState) -> AgentState:
-    prospect_mentions = 0
-    query_breakdown = {}
-    competitor_mentions = {comp: 0 for comp in state['competitors']}
-    errors = []
-    llm = ChatAnthropic(model="claude-haiku-4-5-20251001", temperature=0)
+    """
+    Asks the model each question and scores how often the prospect and its
+    competitors are mentioned in the answers.
+    """
+    answers = {}
+    failures = {}
+    llm = ChatAnthropic(model=VISIBILITY_MODEL, temperature=0)
     for query in state['core_queries']:
         try:
             logger.debug("Querying visibility for: %s", query)
-            response = llm.invoke([{"role": "user", "content": query}])
-            logger.debug("Response: %s", response.content)
-            if state['business_name'].lower() in response.content.lower():
-                query_breakdown[query] = 1
-                prospect_mentions+=1
-            else:
-                query_breakdown[query] = 0
-            for competitor in state['competitors']:
-                if competitor.lower() in response.content.lower():
-                    competitor_mentions[competitor] +=1
-
+            answer = llm.invoke([{"role": "user", "content": query}]).content
+            logger.debug("Response: %s", answer)
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("the model returned no text")
+            answers[query] = answer
         except Exception as e:
-            error_msg = f"LLM response failed for query: {query}: {str(e)}"
-            logger.error(error_msg)
-            query_breakdown[query] = 0
-            errors.append(error_msg)
+            logger.error("LLM response failed for query: %s: %s", query, e)
+            failures[query] = str(e)
 
-    if state['core_queries']:
-        total_prospect_visibility = (prospect_mentions / len(state['core_queries'])) * 100
-        total_competitor_visibility = {
-            comp: (mentions / len(state['core_queries'])) * 100 
-            for comp, mentions in competitor_mentions.items()
-        }
-    else:
-        total_prospect_visibility = 0
-        total_competitor_visibility = {comp: 0 for comp in competitor_mentions}
-        
-    final_update = {
-        "prospect_visibility": {
-            "total_prospect_score": total_prospect_visibility,
-            "query_breakdown": query_breakdown
-            },
-        "competitor_visibility": total_competitor_visibility
-        }
-    
-    if errors:
-        final_update['errors'] = errors
+    final_update = score_answers(
+        state['business_name'],
+        state.get('brand_aliases', []),
+        state['competitors'],
+        answers,
+        failures,
+    )
+
+    final_update['raw_answers'] = answers
+
+    if failures:
+        final_update['errors'] = [
+            f"LLM response failed for query: {query}: {error}" for query, error in failures.items()
+        ]
 
     return final_update

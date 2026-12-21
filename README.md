@@ -50,7 +50,7 @@ Four LangGraph nodes. `technical_audit` and `visibility_analysis` fan out from `
 
 **visibility_analysis** — Uses Claude as the measurement instrument. Each generated query is fired as a real conversation; the agent checks whether the business (and each competitor) appears in the response. Produces a per-query breakdown and an aggregate visibility score.
 
-**report** — Synthesises all signals via an LLM prompt; generates a branded PDF (score circle, tech checklist, visibility bar chart, quick win callout) using WeasyPrint + Jinja2; returns it as a binary `FileResponse` — nothing is stored.
+**report** — Synthesises all signals via an LLM prompt; generates a branded PDF (score circle, tech checklist, visibility bar chart, first-test callout) using WeasyPrint + Jinja2; returns it as a binary `FileResponse` — nothing is stored.
 
 ---
 
@@ -109,7 +109,7 @@ The first pipeline ran on GitHub Actions and authenticated to GCP with a service
 
 **5. Using the LLM as the measurement instrument**
 
-Measuring AI visibility means asking: *does this AI mention my client when answering a relevant question?* The most direct way to test that is to actually ask the AI. The `visibility_analysis` agent fires each query against Claude and checks for brand name mentions in the response. This is deliberately naïve — it measures one model, not all answer engines — but it is the only approach that captures the real signal (what the AI says) rather than a proxy (crawl access, structured data). The limitation is stated here but not yet in the PDF itself.
+Measuring AI visibility means asking: *does this AI mention my client when answering a relevant question?* The most direct way to test that is to actually ask the AI. The `visibility_analysis` agent fires each query against Claude and checks for brand name mentions in the response. This is deliberately naïve — it measures one model, not all answer engines — but it is the only approach that captures the real signal (what the AI says) rather than a proxy (crawl access, structured data). The PDF names the model, says web search was off and gives the number of questions scored.
 
 ---
 
@@ -138,13 +138,21 @@ src/aeo_agent/
 │   └── report.py               # LLM synthesis + PDF generation
 ├── templates/
 │   └── report.html             # Jinja2 PDF template
+├── audit.py                    # Local command: save and re-score audits
+├── brand_matching.py           # Whole-word brand and alias matching
 ├── graph.py                    # LangGraph pipeline definition
 ├── main.py                     # FastAPI entry point, auth, CORS
 ├── pdf_generator.py            # WeasyPrint rendering
 └── state.py                    # Shared AgentState schema
+questions/
+└── quickbooks_uk.txt           # Fixed questions for repeatable audits
 tests/
 ├── test_api.py                 # FastAPI endpoint tests (mocked)
+├── test_audit.py               # Local command + full pipeline tests (mocked)
+├── test_brand_matching.py      # Brand and alias matching tests
 ├── test_graph.py               # Graph topology tests
+├── test_pdf_generator.py       # PDF template tests
+├── test_report.py              # Scoring and report agent unit tests
 ├── test_research.py            # Research agent unit tests
 ├── test_technical_audit.py     # Technical audit unit tests
 ├── test_visibility_analysis.py # Visibility agent unit tests
@@ -185,6 +193,18 @@ curl -X POST http://localhost:8000/generate_report \
   -d '{"url": "https://example.com"}' \
   --output report.pdf
 ```
+
+**5. Save and re-score audits (local only)**
+
+```bash
+# Audit a URL with a fixed set of questions (calls paid APIs)
+python src/aeo_agent/audit.py run https://quickbooks.intuit.com/uk/ --questions questions/quickbooks_uk.txt
+
+# Re-score a saved audit without calling any API
+python src/aeo_agent/audit.py rescore outputs/<file>.json
+```
+
+`run` creates the PDF and saves the questions, raw answers, failures and scores as JSON in `outputs/`. Without `--questions` it generates new questions each time, so use a fixed file to compare audits over time. The API never saves audits.
 
 ---
 

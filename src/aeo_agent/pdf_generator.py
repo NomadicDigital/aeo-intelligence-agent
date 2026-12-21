@@ -32,12 +32,15 @@ def generate_pdf(
     schema: dict,
     prospect_visibility: dict,
     competitor_visibility: dict,
+    visibility_model: str,
+    web_search: bool,
 ) -> str:
     """Render the Jinja2 HTML template and write a PDF. Returns the output file path."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
     prospect_score = round(prospect_visibility.get("total_prospect_score", 0))
     query_count = len(prospect_visibility.get("query_breakdown", {}))
+    failed_count = len(prospect_visibility.get("failed_queries", {}))
 
     sorted_competitors = sorted(competitor_visibility.items(), key=lambda item: item[1], reverse=True)
     competitor_bars = [
@@ -70,7 +73,10 @@ def generate_pdf(
         schema=schema,
         prospect_score=prospect_score,
         query_count=query_count,
+        failed_count=failed_count,
         competitor_bars=competitor_bars,
+        visibility_model=visibility_model,
+        web_search=web_search,
         generated_date=datetime.now().strftime("%d %B %Y"),
     )
 

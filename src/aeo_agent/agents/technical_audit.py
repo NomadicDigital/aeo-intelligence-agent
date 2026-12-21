@@ -1,7 +1,7 @@
 from state import AgentState
 import logging
-import re
-from typing import Dict
+from typing import Dict, List
+from urllib.parse import urlsplit
 import requests
 from bs4 import BeautifulSoup
 import json
@@ -20,35 +20,53 @@ def strip_comments(robots_txt_contents: str) -> str:
     return '\n'.join(lines)
 
 
+def parse_robot_groups(robots_txt_contents) -> Dict[str, List[str]]:
+    """
+    Maps each user-agent, in lower case, to its Allow and Disallow lines.
+
+    Consecutive User-agent lines share the rules that follow them, and a crawler
+    named in several groups gets the rules from all of them (RFC 9309). Blank
+    lines, comments and other directives such as Sitemap don't end a group.
+    """
+    groups = {}
+    current_agents = []
+    reading_rules = False
+    for line in robots_txt_contents.splitlines():
+        line = line.split('#', 1)[0].strip()
+        directive, _, value = line.partition(':')
+        directive, value = directive.strip().lower(), value.strip()
+        if directive == 'user-agent':
+            if reading_rules:
+                # A User-agent line after some rules starts a new group
+                current_agents, reading_rules = [], False
+            current_agents.append(value.lower())
+            groups.setdefault(value.lower(), [])
+        elif directive in ('allow', 'disallow'):
+            reading_rules = True
+            for agent in current_agents:
+                groups[agent].append(f"{directive}: {value}")
+    return groups
+
+
 def find_robot_rule(agent, robots_txt_contents) -> str:
     """
     Function for finding the current rule (Allow or Disallow) for a user_agent in a
-    Robots.txt files contents. Returning the string.
+    Robots.txt files contents. Returning the string. A crawler's own group takes
+    priority over the "*" group, which is only used if the crawler isn't named.
 
     Only returns "Disallow" for a full site block (Disallow: /).
     Partial path disallows mean the crawler can still access the rest of the
     site, so those are treated as "Allow".
     """
-    cleaned = strip_comments(robots_txt_contents)
-    user_agent = f"User-agent: {agent}"
-    start = cleaned.find(user_agent)
-    if start == -1:
-        return "Unknown"
-    section = cleaned[start:]
-    lines = [l for l in section.split('\n') if l.strip()]
-    # Collect all rules for this agent block, stopping at the next User-agent stanza
-    rules = []
-    for line in lines[1:]:
-        if line.strip().lower().startswith("user-agent"):
-            break
-        rules.append(line.strip())
+    groups = parse_robot_groups(robots_txt_contents)
+    rules = groups.get(agent.lower(), groups.get('*', []))
     for rule in rules:
-        if re.match(r'(?i)disallow:\s*/$', rule):
+        if rule == 'disallow: /':
             return "Disallow"  # full site block
-        if re.match(r'(?i)allow:\s*/', rule):
+        if rule.startswith('allow: /'):
             return "Allow"
     # Partial disallows only — crawler can still access most of the site
-    if any(re.match(r'(?i)disallow:', r) for r in rules):
+    if any(rule.startswith('disallow:') for rule in rules):
         return "Allow"
     return "Unknown"
 
@@ -57,9 +75,12 @@ def check_robots_txt(input_url) -> Dict:
     """
     Function for checking the website's Robots.txt file for initial existance. If it exists, 
     we store the raw contents and then check for any explicit rules for LLMBots.
+
+    Crawlers only read robots.txt at the root of the host, so any path in the
+    input URL is ignored.
     """
-    clean_url = input_url.rstrip('/')
-    robots_url = f"{clean_url}/robots.txt"
+    parts = urlsplit(input_url)
+    robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
     blocked_crawlers, allowed_crawlers, unmentioned_crawlers = [],[],[]
     
     # Step 1: Fetch robots.txt
@@ -95,22 +116,11 @@ def check_robots_txt(input_url) -> Dict:
     # Step 3: If exists, check each AI crawler
     robots_txt_contents = strip_comments(r.text)
     for crawler in AI_CRAWLERS:
-        if f"User-agent: {crawler}" in robots_txt_contents:
-            rule = find_robot_rule(crawler, robots_txt_contents)
-            if rule == 'Allow':
-                allowed_crawlers.append(crawler)
-            elif rule == 'Disallow':
-                blocked_crawlers.append(crawler)
-            else:
-                unmentioned_crawlers.append(crawler)
-        elif "User-agent: *" in robots_txt_contents:
-                rule = find_robot_rule("*", robots_txt_contents)
-                if rule == 'Allow':
-                    allowed_crawlers.append(crawler)
-                elif rule == 'Disallow':
-                    blocked_crawlers.append(crawler)
-                else:
-                    unmentioned_crawlers.append(crawler)
+        rule = find_robot_rule(crawler, robots_txt_contents)
+        if rule == 'Allow':
+            allowed_crawlers.append(crawler)
+        elif rule == 'Disallow':
+            blocked_crawlers.append(crawler)
         else:
             unmentioned_crawlers.append(crawler)
     return {

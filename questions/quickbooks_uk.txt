@@ -1,0 +1,11 @@
+# QuickBooks UK: non-branded questions from UK small businesses, sole traders
+# and accountants. Changing these breaks comparison with earlier audits.
+
+What is the best accounting software for a small business in the UK?
+Which software should a sole trader use for Making Tax Digital for Income Tax?
+What is the best software for submitting VAT returns to HMRC under Making Tax Digital?
+What payroll software should a UK small business with five employees use?
+What is the best invoicing app for a self-employed tradesperson in the UK?
+Which bookkeeping software do UK accountants recommend to their small business clients?
+I'm a UK freelancer doing my books in a spreadsheet. What software should I move to?
+What is the best app for tracking business expenses and receipts for a UK Self Assessment tax return?

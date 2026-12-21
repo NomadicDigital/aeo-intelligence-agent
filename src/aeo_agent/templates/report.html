@@ -46,10 +46,11 @@
   /* ===== MASTHEAD ===== */
   .masthead { background: #0a0a0b; color: #f5f5f5; padding: .36in .62in; display: flex; align-items: flex-start; justify-content: space-between; gap: .4in; }
   .masthead img { width: 150px; height: auto; display: block; flex-shrink: 0; margin-top: 2px; }
-  .meta { display: grid; grid-template-columns: auto auto; gap: 7px 14px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; text-align: right; align-content: start; flex-shrink: 0; }
-  .meta dt { color: #71717a; letter-spacing: .04em; margin: 0; }
-  .meta dd { margin: 0; color: #f5f5f5; font-weight: 500; }
-  .meta dd.url { color: #a5b4fc; font-weight: 400; white-space: nowrap; }
+  /* Takes the width left by the logo, so long names and URLs wrap instead of running off the page */
+  .meta { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 7px 14px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; text-align: right; align-content: start; flex: 1 1 0; min-width: 0; margin: 0; }
+  .meta dt { color: #71717a; letter-spacing: .04em; margin: 0; text-align: left; }
+  .meta dd { margin: 0; color: #f5f5f5; font-weight: 500; overflow-wrap: anywhere; }
+  .meta dd.url { color: #a5b4fc; font-weight: 400; }
   .meta dd.muted { color: #d4d4d8; font-weight: 400; }
 
   /* ===== TITLE ===== */
@@ -97,7 +98,8 @@
   .insight__label { font-family: 'IBM Plex Mono', monospace; font-size: 10px; letter-spacing: .14em; color: #4f46e5; margin-bottom: 9px; }
   .insight p { font-size: 12.5px; line-height: 1.55; color: #3f3f46; margin: 0; text-wrap: pretty; }
 
-  .vis__head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  .vis__head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; }
+  .vis__method { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; color: #6b7280; margin-bottom: 10px; }
   .vis__count { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: .06em; color: #a1a1aa; }
   .bar { padding: 8px 0 7px; border-bottom: 1px solid #eeeef1; }
   .bar__top { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
@@ -203,13 +205,13 @@
       {% if llms_txt.exists %}
         {{ check_row('llms.txt', 'pass', 'present') }}
       {% else %}
-        {{ check_row('llms.txt', 'miss', 'missing') }}
+        {{ check_row('llms.txt', 'miss', 'not found') }}
       {% endif %}
 
       {% if llms_full_txt.exists %}
         {{ check_row('llms-full.txt', 'pass', 'present') }}
       {% else %}
-        {{ check_row('llms-full.txt', 'miss', 'missing') }}
+        {{ check_row('llms-full.txt', 'miss', 'not found') }}
       {% endif %}
 
       {% if schema.exists %}
@@ -227,8 +229,9 @@
     <div>
       <div class="vis__head">
         <span class="eyebrow">AI VISIBILITY</span>
-        <span class="vis__count">{{ query_count }} BENCHMARK QUERIES</span>
+        <span class="vis__count">{{ query_count }} QUERIES SCORED{% if failed_count %} · {{ failed_count }} FAILED{% endif %}</span>
       </div>
+      <div class="vis__method">Model: {{ visibility_model }} · Web search: {{ 'on' if web_search else 'off' }}</div>
 
       <div class="bar bar--self">
         <div class="bar__top"><span class="bar__name">{{ business_name }}</span><span class="bar__pct">{{ prospect_score }}%</span></div>
@@ -262,8 +265,8 @@
   </div>
 
   <div class="fixes">
-    <div class="row-label"><span class="dot"></span><span class="eyebrow">KEY IMPROVEMENTS</span></div>
-    <h2>What to fix, in priority order.</h2>
+    <div class="row-label"><span class="dot"></span><span class="eyebrow">CHANGES TO TEST</span></div>
+    <h2>What to test, in priority order.</h2>
 
     {% for item in improvements %}
     <div class="fix">
@@ -277,14 +280,14 @@
   </div>
 
   <div class="quickwin">
-    <div class="row-label"><span class="dot"></span><span class="quickwin__label">QUICK WIN</span></div>
+    <div class="row-label"><span class="dot"></span><span class="quickwin__label">TEST FIRST</span></div>
     <p>{{ quick_win }}</p>
   </div>
 
   <div class="next">
     <div>
       <div class="eyebrow">NEXT STEP</div>
-      <p>This report is generated automatically. If you'd like the fixes implemented — schema, llms.txt and answer-optimised content — I deliver the work end to end.</p>
+      <p>This report is generated automatically. If you'd like these changes made and tested — schema, llms.txt and answer-optimised content — I deliver the work end to end.</p>
     </div>
     <div class="next__contact">
       <div class="next__email">matt@nomadicdigital.co.uk</div>
