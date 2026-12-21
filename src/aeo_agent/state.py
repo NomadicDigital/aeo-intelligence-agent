@@ -39,7 +39,7 @@ class AgentState(TypedDict):
     visibility_model: str
 
     # Report Agent
-    overall_score: int
+    overall_score: float  # out of 10, to one decimal place
     draft: Optional[Dict[str, Any]]  # the report's text, or None if it wasn't written
 
     # Reviewer (local audits only)

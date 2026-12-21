@@ -26,7 +26,7 @@ MAX_DOMAINS = 7  # the most that fit on the page if every name is long
 def generate_pdf(
     business_name: str,
     input_url: str,
-    overall_score: int,
+    overall_score: float,
     high_level_summary: str,
     key_improvements: list,
     visibility_insight: str,

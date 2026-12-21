@@ -1,6 +1,8 @@
 import json
 from unittest.mock import MagicMock
 
+import pytest
+
 from agents import report as report_module
 from agents.report import KeyImprovement, ReportOutput, calculate_score, report, score_breakdown
 from agents.visibility_analysis import VISIBILITY_MODEL
@@ -44,8 +46,24 @@ def test_calculate_score_scales_robots_points_by_crawlers_allowed():
         blocked_ai_crawlers=1,
     )
 
-    # 3 (schema) + 2 * 4/5 (robots, 4 of 5 AI crawlers allowed) = 4.6 -> 5
-    assert score == 5
+    # 3 (schema) + 2 * 4/5 (robots, 4 of 5 AI crawlers allowed)
+    assert score == 4.6
+
+
+@pytest.mark.parametrize("visibility, shown, shown_before", [
+    (87.5, "9.5", "10"),  # the first web search audit: one question missed, but shown as 10/10
+    (62.5, "8.5", "8"),  # Python rounds halves to the nearest even number, so this went down
+    (50, "8", "8"),  # never 8.0
+    (100, "10", "10"),
+    (100 / 3, "7.3", "7"),
+])
+def test_calculate_score_keeps_one_decimal_place_when_needed(visibility, shown, shown_before):
+    inputs = dict(
+        llms_txt=True, llms_full_text=False, schema=True, robots_txt=True, prospect_visibility_score=visibility,
+    )
+
+    assert str(calculate_score(**inputs)) == shown
+    assert str(calculate_score(**inputs, decimals=0)) == shown_before
 
 
 def test_score_breakdown_separates_technical_and_visibility_points():
@@ -139,6 +157,16 @@ def test_report_uses_the_calculated_score_not_the_models(monkeypatch):
     assert result == {"overall_score": 9, "draft": DRAFT}
     assert "9/10" in structured_llm.invoke.call_args.args[0][1]["content"]
     assert "overall_score" not in ReportOutput.model_fields
+
+
+def test_report_prompt_gives_the_score_to_one_decimal_place(monkeypatch):
+    structured_llm = _stub_llm(monkeypatch, extraction=_extraction())
+
+    result = report(_base_state(llms_txt={"exists": True}, prospect_visibility={"total_prospect_score": 87.5}))
+
+    assert result["overall_score"] == 9.5
+    user = structured_llm.invoke.call_args.args[0][1]["content"]
+    assert "**Overall score:** 9.5/10 (to one decimal place), made up of:" in user
 
 
 def test_report_retries_structured_output_on_validation_error(monkeypatch):

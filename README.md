@@ -55,7 +55,7 @@ START
 
 **visibility_analysis** — Uses Claude as the measurement instrument. Each generated query is fired as a real conversation; the agent checks whether the business (and each competitor) appears in the response. Produces a per-query breakdown and an aggregate visibility score. Local audits can turn on web search, which also records the sources each answer cites (see [What each mode measures](#what-each-mode-measures)).
 
-**report** — Calculates the score in code, then synthesises all signals into a draft via an LLM prompt. The model explains the score but can't change it.
+**report** — Calculates the score in code, to one decimal place, then synthesises all signals into a draft via an LLM prompt. The model explains the score but can't change it.
 
 **reviewer** (local only) — Checks each claim in the draft against the audit's evidence and marks it supported, unsupported or contradicted. It can't change the draft or the score. Code checks that every claim it quotes is really in the draft. If the review fails, the draft counts as not reviewed, never as passed.
 

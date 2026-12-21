@@ -101,6 +101,7 @@ def test_run_saves_the_audit_with_the_fixed_questions(pipeline, tmp_path):
     assert saved == {
         "status": "pending",
         "decision": None,
+        "score_decimals": 1,
         "errors": ["LLM response failed for query: q3: rate limited"],
         "original_draft": draft,
         "draft": draft,
@@ -475,6 +476,43 @@ def test_an_edited_draft_is_reviewed_with_the_saved_citations(searched, person, 
     assert (kwargs["country"], kwargs["citations"]) == ("GB", _read(searched)["scores"]["citations"])
 
 
+def test_a_half_point_is_kept_in_the_file_the_terminal_and_the_pdf(pipeline, person, tmp_path, capsys):
+    questions = tmp_path / "questions.txt"
+    questions.write_text("\n".join(f"q{number}" for number in range(8)))
+    pipeline.invoke.side_effect = [MagicMock(content="Try QuickBooks.")] * 7 + [MagicMock(content="Try Xero.")]
+
+    audit.main(["run", URL, "--questions", str(questions)])
+
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    assert _read(path)["scores"]["overall_score"] == 9.5
+    assert "Overall score: 9.5/10" in capsys.readouterr().out
+    assert build_evidence(audit.state_from_audit(_read(path)))["scores"]["overall_score_out_of_10"] == 9.5
+    assert person(path, "approve", "Fine") == 0
+    assert "Overall score: 9.5/10" in capsys.readouterr().out
+    assert render_pdf_module.generate_pdf.call_args.kwargs["overall_score"] == 9.5
+
+
+def test_an_audit_saved_with_a_whole_number_score_keeps_it(pipeline, person, tmp_path, capsys):
+    questions = tmp_path / "questions.txt"
+    questions.write_text("\n".join(f"q{number}" for number in range(8)))
+    pipeline.invoke.side_effect = [MagicMock(content="Try QuickBooks.")] * 7 + [MagicMock(content="Try Xero.")]
+    audit.main(["run", URL, "--questions", str(questions)])
+    [path] = audit.OUTPUTS_DIR.glob("*.json")
+    saved = _read(path)
+    del saved["score_decimals"]  # as saved before scores had a decimal place
+    saved["scores"]["overall_score"] = 10
+    path.write_text(json.dumps(saved))
+    capsys.readouterr()
+
+    audit.main(["rescore", str(path)])
+    output = capsys.readouterr().out
+    assert "Overall score: 10/10" in output
+    assert "Same as the saved scores." in output
+
+    assert person(path, "approve", "Fine") == 0  # its draft says 10/10, so the PDF must too
+    assert render_pdf_module.generate_pdf.call_args.kwargs["overall_score"] == 10
+
+
 def test_an_audit_saved_before_web_search_was_added_can_still_be_approved(pending, person, capsys):
     saved = _read(pending)
     assert "citations" not in saved["scores"]  # adding it would block the approval of every older audit
@@ -796,7 +834,7 @@ def test_a_draft_changed_in_the_file_loses_its_review(pending, person, capsys):
 
 def test_approval_and_editing_are_blocked_when_the_scores_have_changed(pending, person, monkeypatch, capsys):
     # The scoring code changes after the draft was written
-    monkeypatch.setattr(audit, "calculate_score", lambda *inputs: 3)
+    monkeypatch.setattr(audit, "calculate_score", lambda *inputs, **options: 3)
 
     assert person(pending, "approve", "edit") == 1
 

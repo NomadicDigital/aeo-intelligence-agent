@@ -11,6 +11,7 @@ from citations import citation_evidence
 logger = logging.getLogger(__name__)
 
 MAX_REPORT_ATTEMPTS = 3
+SCORE_DECIMALS = 1  # 9.5 must not be shown as 10
 
 
 class KeyImprovement(BaseModel):
@@ -62,12 +63,13 @@ def score_breakdown(llms_txt, llms_full_text, schema, robots_txt, prospect_visib
     return technical, visibility
 
 
-def calculate_score(*args, **kwargs):
+def calculate_score(*args, decimals=SCORE_DECIMALS, **kwargs):
     """
     The overall score out of 10, from the same inputs as score_breakdown. It is the only source of the score: the
-    model explains it but can't change it.
+    model explains it but can't change it. A whole score is an int, so it is shown as 8 and not 8.0.
     """
-    return round(sum(score_breakdown(*args, **kwargs)))
+    score = round(sum(score_breakdown(*args, **kwargs)), decimals)
+    return int(score) if score == int(score) else score
 
 
 def score_inputs(state):
@@ -107,7 +109,7 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
         **Questions that failed and are excluded from every percentage:** {len(visibility.get('failed_queries', {}))}
         **Competitor visibility:** {state['competitor_visibility']}{citations}
 
-        **Overall score:** {overall_score}/10, rounded from:
+        **Overall score:** {overall_score}/10 (to one decimal place), made up of:
         - Technical points: {technical_points:g}/6 (schema 3, robots.txt access for AI crawlers 2, llms.txt or llms-full.txt 1)
         - Visibility points: {visibility_points:g}/4
 

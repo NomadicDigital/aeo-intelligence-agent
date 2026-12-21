@@ -79,7 +79,17 @@ def test_pdf_says_robots_txt_and_schema_were_not_found_rather_than_missing(rende
     assert "missing" not in body
 
 
-@pytest.mark.parametrize("overall_score, result", [(7, "Strong"), (6, "Mixed"), (4, "Mixed"), (3, "Weak")])
+@pytest.mark.parametrize("overall_score, width", [(9.5, 95), (8, 80), (10, 100)])
+def test_pdf_shows_the_score_as_it_was_calculated(render, overall_score, width):
+    html = render(VISIBILITY, overall_score=overall_score)
+
+    assert f'<div class="score-num">{overall_score}</div>' in html
+    assert f'<div class="score-fill" style="width:{width}%"></div>' in html
+
+
+@pytest.mark.parametrize("overall_score, result", [
+    (7, "Strong"), (6.9, "Mixed"), (6, "Mixed"), (4, "Mixed"), (3.9, "Weak"), (3, "Weak"),
+])
 def test_pdf_score_label_covers_the_whole_audit(render, overall_score, result):
     html = render(
         {"total_prospect_score": 50.0, "query_breakdown": {"q1": 1}, "failed_queries": {}}, overall_score=overall_score,

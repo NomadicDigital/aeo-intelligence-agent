@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from agents.render_pdf import render_pdf
-from agents.report import ReportOutput, calculate_score
+from agents.report import SCORE_DECIMALS, ReportOutput, calculate_score
 from agents.reviewer import REVIEW_MODEL, draft_fields, flagged_claims, format_draft, reviewer, unchecked_text
 from agents.visibility_analysis import score_answers
 from citations import domain, score_citations, score_found
@@ -68,6 +68,8 @@ def score_audit(audit: Dict[str, Any]) -> Dict[str, Any]:
             technical["robots_txt"],
             prospect_score,
             len(technical["blocked_ai_crawlers"]),
+            # Audits saved before this was recorded have whole-number scores, and their drafts quote them
+            decimals=audit.get("score_decimals", 0),
         )
     mentioned = visibility["prospect_visibility"]["query_breakdown"]
     scores = {
@@ -131,6 +133,7 @@ def build_audit(result: Dict[str, Any]) -> Dict[str, Any]:
         "draft": result["draft"],  # the current text, including any edits
         "review": result["review"],
         "decision": None,
+        "score_decimals": SCORE_DECIMALS,
     }
     audit["scores"] = score_audit(audit)
     return audit

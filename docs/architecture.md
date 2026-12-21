@@ -95,7 +95,7 @@ class AgentState(TypedDict):
     visibility_model: str
 
     # Report
-    overall_score: int
+    overall_score: float
     draft: Optional[Dict[str, Any]]
 
     # Reviewer (local audits only)
@@ -209,7 +209,7 @@ Updates:
 Responsible for:
 
 * Aggregating outputs from all previous stages
-* Calculating the score in code
+* Calculating the score in code, to one decimal place
 * Writing the draft: the report's text, without a PDF
 
 If research failed or every visibility question failed, it writes no draft and returns an error instead. No PDF can be created without a draft.
@@ -327,7 +327,7 @@ The API returns the PDF in its response and deletes the file. Nothing is emailed
 * A review only counts for the exact text it checked. An edited draft needs a new, successful review before it can be approved.
 * Approving a flagged draft, or an original draft that wasn't reviewed, needs a written reason.
 * Draft text that no reviewer quote covers is listed for the person to read. Code works this out when the audit is shown. It doesn't block approval.
-* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked. Citations and search results are recalculated too, from the saved searches. A measurement added to the code after an audit was saved is shown, but doesn't block approval.
+* The audit is re-scored first. If the scores differ from the saved ones, the text is out of date and approval is blocked. Citations and search results are recalculated too, from the saved searches. A measurement added to the code after an audit was saved is shown, but doesn't block approval. `score_decimals` records how the score was rounded: audits saved without it keep their whole-number score, because their draft quotes it.
 * If the PDF can't be created, the audit goes back to `pending`.
 
 The pause is a saved file, not a LangGraph checkpointer: the graph has already finished, and a file survives a restart and is easy to inspect.
