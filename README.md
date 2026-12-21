@@ -50,7 +50,7 @@ Four LangGraph nodes. `technical_audit` and `visibility_analysis` fan out from `
 
 **visibility_analysis** — Uses Claude as the measurement instrument. Each generated query is fired as a real conversation; the agent checks whether the business (and each competitor) appears in the response. Produces a per-query breakdown and an aggregate visibility score.
 
-**report** — Synthesises all signals via an LLM prompt; generates a branded PDF (score circle, tech checklist, visibility bar chart, quick win callout) using WeasyPrint + Jinja2; returns it as a binary `FileResponse` — nothing is stored.
+**report** — Synthesises all signals via an LLM prompt; generates a branded PDF (score circle, tech checklist, visibility bar chart, first-test callout) using WeasyPrint + Jinja2; returns it as a binary `FileResponse` — nothing is stored.
 
 ---
 

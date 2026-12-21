@@ -204,7 +204,9 @@ def test_report_prompt_includes_the_breakdown_and_the_limits_of_the_audit(monkey
     assert f"one model's training data ({VISIBILITY_MODEL}, web search off), not live AI search" in user
     assert "Only the submitted page was read" in user
     assert "Competitor websites weren't audited" in user
-    assert "isn't blocked from the whole site" in user
+    assert "Some paths may still be blocked" in user
+    assert "asking the same questions again can't show whether a change worked" in user
+    assert "A file that wasn't found may still exist" in user
     assert "Never call it a technical score" in system
     assert "Never present them as all AI search" in system
     assert "Never state or suggest a cause that wasn't measured" in system
@@ -213,3 +215,13 @@ def test_report_prompt_includes_the_breakdown_and_the_limits_of_the_audit(monkey
     # The PDF names the model and web search status that were actually used
     assert generate_pdf.call_args.kwargs["visibility_model"] == VISIBILITY_MODEL
     assert generate_pdf.call_args.kwargs["web_search"] is WEB_SEARCH
+
+
+def test_report_asks_the_api_to_enforce_the_output_format(monkeypatch):
+    _stub_llm(monkeypatch, extraction=_extraction())
+    monkeypatch.setattr(report_module, "generate_pdf", MagicMock(return_value="/tmp/report.pdf"))
+
+    report(_base_state())
+
+    llm = report_module.ChatAnthropic.return_value
+    llm.with_structured_output.assert_called_once_with(ReportOutput, method="json_schema")

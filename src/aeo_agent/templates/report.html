@@ -205,13 +205,13 @@
       {% if llms_txt.exists %}
         {{ check_row('llms.txt', 'pass', 'present') }}
       {% else %}
-        {{ check_row('llms.txt', 'miss', 'missing') }}
+        {{ check_row('llms.txt', 'miss', 'not found') }}
       {% endif %}
 
       {% if llms_full_txt.exists %}
         {{ check_row('llms-full.txt', 'pass', 'present') }}
       {% else %}
-        {{ check_row('llms-full.txt', 'miss', 'missing') }}
+        {{ check_row('llms-full.txt', 'miss', 'not found') }}
       {% endif %}
 
       {% if schema.exists %}
@@ -265,8 +265,8 @@
   </div>
 
   <div class="fixes">
-    <div class="row-label"><span class="dot"></span><span class="eyebrow">KEY IMPROVEMENTS</span></div>
-    <h2>What to fix, in priority order.</h2>
+    <div class="row-label"><span class="dot"></span><span class="eyebrow">CHANGES TO TEST</span></div>
+    <h2>What to test, in priority order.</h2>
 
     {% for item in improvements %}
     <div class="fix">
@@ -280,14 +280,14 @@
   </div>
 
   <div class="quickwin">
-    <div class="row-label"><span class="dot"></span><span class="quickwin__label">QUICK WIN</span></div>
+    <div class="row-label"><span class="dot"></span><span class="quickwin__label">TEST FIRST</span></div>
     <p>{{ quick_win }}</p>
   </div>
 
   <div class="next">
     <div>
       <div class="eyebrow">NEXT STEP</div>
-      <p>This report is generated automatically. If you'd like the fixes implemented — schema, llms.txt and answer-optimised content — I deliver the work end to end.</p>
+      <p>This report is generated automatically. If you'd like these changes made and tested — schema, llms.txt and answer-optimised content — I deliver the work end to end.</p>
     </div>
     <div class="next__contact">
       <div class="next__email">matt@nomadicdigital.co.uk</div>

@@ -54,6 +54,17 @@ def test_pdf_does_not_mention_failures_when_there_are_none(render):
     assert "FAILED" not in html
 
 
+def test_pdf_presents_recommendations_as_tests_not_fixes(render):
+    html = render({"total_prospect_score": 50.0, "query_breakdown": {"q1": 1, "q2": 0}, "failed_queries": {}})
+    body = html[html.index("<body>"):]
+
+    assert "What to test, in priority order." in body
+    assert "What to fix" not in body
+    assert "the fixes implemented" not in body
+    # llms-full.txt couldn't be fetched, which doesn't prove that it doesn't exist
+    assert "not found" in body
+
+
 @pytest.mark.parametrize("web_search, expected", [(False, "off"), (True, "on")])
 def test_pdf_states_the_model_and_web_search_status(render, web_search, expected):
     html = render(

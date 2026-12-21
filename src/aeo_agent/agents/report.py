@@ -21,7 +21,7 @@ class ReportOutput(BaseModel):
     key_improvements: List[KeyImprovement] = Field(description="Exactly 3 changes worth testing on the website, the most worthwhile test first.")
     high_level_summary: str = Field(description="1 concise paragraph giving a high level summary of the measured results and what the overall score is made of")
     visibility_insight: str = Field(description="1 sentence comparing the prospect's visibility to the competitors' in the answers tested, without explaining the difference")
-    quick_win: str = Field(description="Concisely describe the one change to test first, and what to measure again afterwards")
+    quick_win: str = Field(description="Concisely describe the one change to test first, starting with the word 'Test'")
 
 
 # What the report may and may not say. The audit measures how often one model
@@ -33,6 +33,8 @@ Follow these rules in every field:
 - The results describe the answers one model gave to these questions. Never present them as all AI search.
 - Never state or suggest a cause that wasn't measured, for the prospect or its competitors, even with words such as "likely" or "suggests".
 - Present recommendations as things to test. Never say or imply that they will improve visibility.
+- Never suggest a way of measuring a change that the limits of the audit rule out.
+- Say AI crawlers are "not blocked from the whole site", never that nothing is blocked. Say a file was "not found", never that it doesn't exist.
 """
 
 
@@ -68,9 +70,14 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
     robots_txt = state['robots_txt']
     if WEB_SEARCH:
         answer_source = f"The answers came from one model, {VISIBILITY_MODEL}, with web search on."
+        retest = "Answers can vary between runs, so one repeat of these questions can't prove a change worked."
     else:
         answer_source = (
             f"The answers came from one model's training data ({VISIBILITY_MODEL}, web search off), not live AI search."
+        )
+        retest = (
+            "New or changed website content can't affect these answers, so asking the same questions again can't show "
+            "whether a change worked. That needs AI search with web search on."
         )
     return f"""
         Here is the data for your analysis:
@@ -78,9 +85,9 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
         **Business:** {state['business_name']}
         **Description:** {state['description']}
 
-        **Robots.txt:** Exists: {robots_txt.get('exists')} | AI crawlers allowed: {robots_txt.get('allowed_ai_crawlers', [])} | AI crawlers blocked from the whole site: {robots_txt.get('blocked_ai_crawlers', [])}
-        **LLMs.txt:** Exists: {state['llms_txt'].get('exists')}
-        **LLMs-full.txt:** Exists: {state['llms_full_txt'].get('exists')}
+        **Robots.txt:** Exists: {robots_txt.get('exists')} | AI crawlers not blocked from the whole site: {robots_txt.get('allowed_ai_crawlers', [])} | AI crawlers blocked from the whole site: {robots_txt.get('blocked_ai_crawlers', [])}
+        **LLMs.txt:** Found: {state['llms_txt'].get('exists')}
+        **LLMs-full.txt:** Found: {state['llms_full_txt'].get('exists')}
         **Schema:** Exists: {state['schema'].get('exists')} | Types found: {state['schema'].get('schema_type', [])}
 
         **Prospect's visibility:** {visibility.get('total_prospect_score')}% of answered questions
@@ -94,9 +101,11 @@ def build_user_prompt(state, overall_score, technical_points, visibility_points)
 
         **Limits of this audit:**
         - {answer_source}
+        - {retest}
         - Only the submitted page was read, not the whole site.
         - Competitor websites weren't audited.
-        - "Allowed" in the robots.txt check means the crawler isn't blocked from the whole site. Some paths may still be blocked.
+        - The robots.txt check only looks for a block on the whole site. Some paths may still be blocked.
+        - A file that wasn't found may still exist: the server may have returned an error.
 
         Please generate the report based on this data. The overall score is final: explain what
         led to it, and never state or suggest a different score.
@@ -155,7 +164,9 @@ def report(state:AgentState) -> AgentState:
 
     try:
         llm = ChatAnthropic(model="claude-sonnet-5", max_tokens=4000)
-        structured_llm = llm.with_structured_output(ReportOutput)
+        # json_schema makes the API enforce the format. With the default, tool calling,
+        # Sonnet sometimes returned key_improvements as text and the report failed.
+        structured_llm = llm.with_structured_output(ReportOutput, method="json_schema")
         system_prompt = (
                 """
                 You're an AEO (Answer Engine Optimisation) expert, synthesising data in an AEO (Answer Engine Optimisation) project. 
