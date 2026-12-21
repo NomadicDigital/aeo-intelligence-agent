@@ -284,7 +284,7 @@ An [MCP](https://modelcontextprotocol.io) server lets Claude use the saved audit
 | Tool | What it does | Costs money? |
 |---|---|---|
 | `list_audits` | Lists each audit's ID, business, date, status, score and whether web search was on | No |
-| `get_audit` | Scores, results for each question, competitors, most-cited domains, technical checks and the draft | No |
+| `get_audit` | Scores, results for each question, competitors, most-cited domains, technical checks, the draft and its review | No |
 | `compare_audits` | What changed between two audits, by question and competitor | No |
 | `get_answer` | One question's full answer, searches, pages found and citations | No |
 | `start_audit` | Starts `audit.py run` in the background and returns a job ID | **Yes**, so it is off by default |
@@ -325,6 +325,20 @@ Install the dependencies as in step 1 above, into a virtualenv at `.venv`.
 3. Quit the app completely and open it again.
 
 Neither config needs an API key. The server reads `.env` itself.
+
+### Summarise an audit
+
+The `audit-summary` skill turns a saved audit into a briefing of about 250 words: the result, what was measured, what changed since the last comparable audit, what needs checking and what to test next. In Claude Code, ask for it or type the command:
+
+```
+Summarise the latest QuickBooks audit
+/audit-summary QuickBooks
+/audit-summary
+```
+
+You can give a business name or an audit ID. Without one, it uses the newest audit. It only reads saved audits: it can't start or approve one, and if a draft is pending it gives you the `review` command to run yourself. The briefing is for internal use, because approval covers the audit's draft and not this summary.
+
+The skill is one file of instructions, [`SKILL.md`](.claude/skills/audit-summary/SKILL.md). The MCP server supplies the data and does all the scoring.
 
 ### Starting audits
 

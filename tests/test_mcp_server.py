@@ -191,6 +191,85 @@ def test_get_audit_labels_a_draft_that_is_not_approved(save, status, label):
     assert draft["text"] == {"high_level_summary": "Summary"}
 
 
+DRAFT = {
+    "high_level_summary": "Acme was mentioned in 1 of 2 answers. Globex won.",
+    "visibility_insight": "Acme is popular.",
+    "key_improvements": [{"title": "Add prices", "description": "Test a page with prices."}],
+    "quick_win": "Check the server logs.",
+}
+NOT_CHECKED = {"claims_checked": None, "flagged_claims": None, "unchecked_text": None}
+
+
+def _claim(quote, verdict="supported", quote_in_draft=True):
+    return {"quote": quote, "evidence": "Evidence", "verdict": verdict, "quote_in_draft": quote_in_draft}
+
+
+def _review(*claims, **changes):
+    return {
+        "status": "reviewed", "model": "claude-reviewer", "claims": list(claims), "error": None,
+        "reviewed_draft": DRAFT, **changes,
+    }
+
+
+def test_get_audit_returns_the_flagged_claims_and_the_text_no_claim_covered(save):
+    supported = _claim("Acme was mentioned in 1 of 2 answers.")
+    unsupported = _claim("Acme is popular.", verdict="unsupported")
+    invented = _claim("Acme is first.", quote_in_draft=False)
+    save("a", _audit(draft=DRAFT, review=_review(supported, unsupported, invented)))
+    file = audit.OUTPUTS_DIR / "a.json"
+    before = file.read_bytes()
+
+    review = _call("get_audit", audit_id="a")["review"]
+
+    assert (review["status"], review["error"], review["claims_checked"]) == ("reviewed", None, 3)
+    assert review["flagged_claims"] == [unsupported, invented]
+    assert review["unchecked_text"] == [
+        {"field": "Summary", "text": "Globex won."},
+        {"field": "Change 1 title", "text": "Add prices"},
+        {"field": "Change 1", "text": "Test a page with prices."},
+        {"field": "Test first", "text": "Check the server logs."},
+    ]
+    assert file.read_bytes() == before
+
+
+def test_get_audit_shows_a_review_that_flagged_nothing_as_an_empty_list(save):
+    save("a", _audit(draft=DRAFT, review=_review(_claim("Acme is popular."))))
+
+    review = _call("get_audit", audit_id="a")["review"]
+
+    assert (review["claims_checked"], review["flagged_claims"]) == (1, [])
+
+
+def test_get_audit_never_shows_a_failed_review_as_passed(save):
+    save("a", _audit(draft=DRAFT, review=_review(status="not reviewed", error="overloaded")))
+
+    review = _call("get_audit", audit_id="a")["review"]
+
+    assert review.pop("label").startswith("NOT REVIEWED")
+    assert review == {"status": "not reviewed", "error": "overloaded", **NOT_CHECKED}
+
+
+def test_get_audit_does_not_count_a_review_of_different_text(save):
+    save("a", _audit(draft={**DRAFT, "quick_win": "Reworded."}, review=_review(_claim("Acme is popular."))))
+
+    review = _call("get_audit", audit_id="a")["review"]
+
+    assert review.pop("label").startswith("NOT REVIEWED")
+    assert review == {
+        "status": "not reviewed", "error": "the draft has changed since it was reviewed", **NOT_CHECKED,
+    }
+
+
+@pytest.mark.parametrize("saved", [_old_audit(), _audit(status="no draft", draft=None, review=None)])
+def test_get_audit_says_when_there_is_no_review(save, saved):
+    save("a", saved)
+
+    review = _call("get_audit", audit_id="a")["review"]
+
+    assert review.pop("label").startswith("No review was saved")
+    assert review == {"status": "not recorded", "error": None, **NOT_CHECKED}
+
+
 def test_an_older_audit_shows_what_it_does_not_have_as_not_measured(save):
     save("old", _old_audit())
 

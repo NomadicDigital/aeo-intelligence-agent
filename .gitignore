@@ -56,4 +56,6 @@ data/processed/*
 !data/processed/.gitkeep
 
 # Claude
-.claude/
+# .claude/* and not .claude/: git can't re-include a folder inside an ignored one
+.claude/*
+!.claude/skills/
